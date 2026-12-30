@@ -836,7 +836,7 @@ export const generatePaperFoldingQuestion = (
       + partialFoldCount * 2 + peelBackCount * 3 + halfHoleCount * 2
       + Math.max(0, 6 - medianDistance) * 2;
     const base: PaperFoldingQuestion = {
-      id: `paper-folding-${questionFingerprint}`,
+      id: `paper-folding-${fingerprint64(`${seed}:${difficulty}:${questionFingerprint}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
       engineVersion: "0.1.0",
       type: "paper-folding",
       seed,

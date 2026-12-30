@@ -1,9 +1,9 @@
 import { performance } from "node:perf_hooks";
 import { Xoshiro128StarStar, type PatQuestionType, type RandomSource } from "@manipat/core";
-import { GenerationTargetError } from "./errors.js";
+import { ConfigurationError, GenerationTargetError } from "./errors.js";
 import { QuestionDuplicateDetector } from "./fingerprints.js";
 import type { PatEngine } from "./engine.js";
-import type { AnyPatQuestion, DifficultyBand } from "./types.js";
+import { PAT_CATEGORIES, type AnyPatQuestion, type DifficultyBand } from "./types.js";
 
 export interface DifficultyMix {
   readonly kind: "mix";
@@ -18,7 +18,145 @@ export interface BatchConfig {
   readonly difficulty: DifficultyRequest;
   readonly categoryDifficulty?: Readonly<Partial<Record<PatQuestionType, DifficultyRequest>>>;
   readonly maxAttemptsPerQuestion?: number;
+  /**
+   * Questions from earlier batches/banks. They seed the semantic duplicate
+   * detector (exact + near) and the id-uniqueness guard, so a new batch
+   * never re-emits a question that is already in the bank (batch 6).
+   */
+  readonly existingQuestions?: readonly AnyPatQuestion[];
 }
+
+const BATCH_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  "seed", "categories", "difficulty", "categoryDifficulty", "maxAttemptsPerQuestion",
+  "existingQuestions",
+]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const validateDifficultyRequest = (request: unknown, path: string): void => {
+  if (typeof request === "number") {
+    if (!Number.isInteger(request) || request < 1 || request > 5) {
+      throw new ConfigurationError(
+        `${path} must be a difficulty band (integer 1-5), a [minimum, maximum] range, or a mix; got ${request}`,
+      );
+    }
+    return;
+  }
+  if (Array.isArray(request)) {
+    if (request.length !== 2) {
+      throw new ConfigurationError(`${path} range must have exactly two bands, got ${request.length}`);
+    }
+    const [minimum, maximum] = request as readonly unknown[];
+    validateDifficultyRequest(minimum, `${path}[0]`);
+    validateDifficultyRequest(maximum, `${path}[1]`);
+    if ((minimum as number) > (maximum as number)) {
+      throw new ConfigurationError(
+        `${path} range minimum ${String(minimum)} exceeds maximum ${String(maximum)}`,
+      );
+    }
+    return;
+  }
+  if (isRecord(request) && request.kind === "mix") {
+    for (const key of Object.keys(request)) {
+      if (key !== "kind" && key !== "weights") {
+        throw new ConfigurationError(`${path} has unknown key "${key}"`);
+      }
+    }
+    if (!isRecord(request.weights) || Object.keys(request.weights).length === 0) {
+      throw new ConfigurationError(`${path}.weights must be a non-empty object keyed by difficulty band`);
+    }
+    for (const [band, weight] of Object.entries(request.weights)) {
+      if (!/^[1-5]$/u.test(band)) {
+        throw new ConfigurationError(`${path}.weights has unknown difficulty band "${band}"`);
+      }
+      if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0) {
+        throw new ConfigurationError(
+          `${path}.weights["${band}"] must be a positive finite number, got ${String(weight)}`,
+        );
+      }
+    }
+    return;
+  }
+  throw new ConfigurationError(
+    `${path} must be a difficulty band (integer 1-5), a [minimum, maximum] range, or a mix`,
+  );
+};
+
+/**
+ * Validates a batch configuration before any generation happens, so an
+ * invalid config fails atomically with a {@link ConfigurationError} naming
+ * the offending field instead of producing a partial or silently
+ * mis-scoped batch (unknown category keys, zero/negative/fractional
+ * counts, a difficulty override for a category that is not requested,
+ * non-positive attempt budgets, …).
+ */
+export const validateBatchConfig = (config: BatchConfig): void => {
+  if (!isRecord(config)) throw new ConfigurationError("Batch config must be an object");
+  for (const key of Object.keys(config)) {
+    if (!BATCH_CONFIG_KEYS.has(key)) {
+      throw new ConfigurationError(`Batch config has unknown key "${key}"`);
+    }
+  }
+  if (typeof config.seed !== "string" || config.seed.trim().length === 0) {
+    throw new ConfigurationError("Batch config seed must be a non-empty string");
+  }
+  if (!isRecord(config.categories) || Object.keys(config.categories).length === 0) {
+    throw new ConfigurationError("Batch config categories must be a non-empty object");
+  }
+  for (const [type, count] of Object.entries(config.categories)) {
+    if (!(PAT_CATEGORIES as readonly string[]).includes(type)) {
+      throw new ConfigurationError(
+        `Batch config categories has unknown category "${type}"; expected one of ${PAT_CATEGORIES.join(", ")}`,
+      );
+    }
+    if (typeof count !== "number" || !Number.isInteger(count) || count <= 0) {
+      throw new ConfigurationError(
+        `Batch config categories["${type}"] must be a positive integer, got ${String(count)}`,
+      );
+    }
+  }
+  validateDifficultyRequest(config.difficulty, "Batch config difficulty");
+  if (config.categoryDifficulty !== undefined) {
+    if (!isRecord(config.categoryDifficulty)) {
+      throw new ConfigurationError("Batch config categoryDifficulty must be an object");
+    }
+    for (const [type, request] of Object.entries(config.categoryDifficulty)) {
+      if (!(PAT_CATEGORIES as readonly string[]).includes(type)) {
+        throw new ConfigurationError(
+          `Batch config categoryDifficulty has unknown category "${type}"; expected one of ${PAT_CATEGORIES.join(", ")}`,
+        );
+      }
+      if (!(type in config.categories)) {
+        throw new ConfigurationError(
+          `Batch config categoryDifficulty["${type}"] has no matching entry in categories`,
+        );
+      }
+      validateDifficultyRequest(request, `Batch config categoryDifficulty["${type}"]`);
+    }
+  }
+  if (config.existingQuestions !== undefined) {
+    if (!Array.isArray(config.existingQuestions)) {
+      throw new ConfigurationError("Batch config existingQuestions must be an array of questions");
+    }
+    config.existingQuestions.forEach((question, index) => {
+      if (!isRecord(question)
+        || typeof question.id !== "string" || question.id.length === 0
+        || typeof question.type !== "string"
+        || !(PAT_CATEGORIES as readonly string[]).includes(question.type)) {
+        throw new ConfigurationError(
+          `Batch config existingQuestions[${index}] must be a question with a non-empty id and a known type`,
+        );
+      }
+    });
+  }
+  if (config.maxAttemptsPerQuestion !== undefined
+    && (!Number.isInteger(config.maxAttemptsPerQuestion) || config.maxAttemptsPerQuestion < 1)) {
+    throw new ConfigurationError(
+      `Batch config maxAttemptsPerQuestion must be a positive integer, got ${String(config.maxAttemptsPerQuestion)}`,
+    );
+  }
+};
 
 export interface CandidateTrace {
   readonly candidateId: string;
@@ -29,10 +167,50 @@ export interface CandidateTrace {
   readonly rejectionReason?: string;
 }
 
+/**
+ * Batch accounting, in two units that must not be mixed:
+ *
+ * - Candidate questions: `generated` counts every question a generator
+ *   actually returned; each one ends up exactly once in `accepted` or in
+ *   `rejected` (by reason), so `generated === accepted + rejectedTotal`
+ *   always holds. A generator call that throws returned no candidate and
+ *   adds nothing to `generated`/`rejected`.
+ * - Attempts: `attempts` counts candidate-group calls (one trace each);
+ *   `failedAttempts` is the subset that threw (generation error, or a
+ *   validation failure that rolled its whole group back).
+ */
 export interface GenerationStats {
+  /** Candidate questions returned by generators (accepted + rejected). */
   readonly generated: number;
   readonly accepted: number;
+  /** Candidate questions rejected, by reason; sums to `rejectedTotal`. */
   readonly rejected: Readonly<Record<string, number>>;
+  /** Total rejected candidate questions (`generated - accepted`). */
+  readonly rejectedTotal: number;
+  /** Candidate-group attempts (one per trace). */
+  readonly attempts: number;
+  /** Attempts that threw; their groups contributed no accepted questions. */
+  readonly failedAttempts: number;
+  readonly attemptsByCategory: Readonly<Record<string, number>>;
+  readonly failedAttemptsByCategory: Readonly<Record<string, number>>;
+  /**
+   * Duplicate rejections, split by kind. Exact duplicates (same content
+   * fingerprint as an accepted/staged question) are recorded under
+   * `rejected["duplicate"]`; near duplicates — rejected by the duplicate
+   * detector at commit time despite a distinct fingerprint — under
+   * `rejected["duplicate-near"]`. `duplicateRejected` is their sum.
+   */
+  readonly duplicateRejected: number;
+  readonly exactDuplicateRejected: number;
+  readonly nearDuplicateRejected: number;
+  /** Candidates that failed validation (their group was rolled back). */
+  readonly validationRejected: number;
+  /**
+   * Candidates discarded because another member of their group threw:
+   * previously staged accepts and not-yet-evaluated members alike. The
+   * throwing candidate itself is counted under its own reason, not here.
+   */
+  readonly groupRollbackRejected: number;
   readonly acceptedByCategory: Readonly<Record<string, number>>;
   /** Accepted questions by their recorded `difficulty.band`. */
   readonly acceptedByDifficulty: Readonly<Record<string, number>>;
@@ -77,7 +255,7 @@ const isDifficultyMix = (request: DifficultyRequest): request is DifficultyMix =
 
 const assertBand = (band: number): DifficultyBand => {
   if (!Number.isInteger(band) || band < 1 || band > 5) {
-    throw new GenerationTargetError(`Difficulty band must be an integer from 1 to 5, got ${band}`);
+    throw new ConfigurationError(`Difficulty band must be an integer from 1 to 5, got ${band}`);
   }
   return band as DifficultyBand;
 };
@@ -96,12 +274,18 @@ const mixTargets = (
   random: RandomSource,
 ): ReadonlyMap<DifficultyBand, number> => {
   const entries = (Object.entries(request.weights) as Array<[string, number]>)
-    .map(([band, weight]) => ({ band: assertBand(Number(band)), weight }))
-    .filter(({ weight }) => Number.isFinite(weight) && weight > 0)
+    .map(([band, weight]) => {
+      if (!Number.isFinite(weight) || weight <= 0) {
+        throw new ConfigurationError(
+          `Difficulty mix weight for band ${band} must be a positive finite number, got ${weight}`,
+        );
+      }
+      return { band: assertBand(Number(band)), weight };
+    })
     .sort((a, b) => a.band - b.band);
   const totalWeight = entries.reduce((sum, { weight }) => sum + weight, 0);
   if (entries.length === 0 || totalWeight <= 0) {
-    throw new GenerationTargetError("Difficulty mix has no positive weights");
+    throw new ConfigurationError("Difficulty mix has no positive weights");
   }
 
   const allocations = entries.map(({ band, weight }) => {
@@ -132,7 +316,7 @@ const rangeTargets = (
   random: RandomSource,
 ): ReadonlyMap<DifficultyBand, number> => {
   if (minimum > maximum) {
-    throw new GenerationTargetError(
+    throw new ConfigurationError(
       `Difficulty range minimum ${minimum} exceeds maximum ${maximum}`,
     );
   }
@@ -248,6 +432,21 @@ class AnswerBalanceTracker {
     return deficit <= remainingAfter;
   }
 
+  /** Opaque snapshot for group rollback; restore returns to this state. */
+  public snapshot(): { acceptedTotal: number; acceptedInBlock: number; counts: number[] } {
+    return {
+      acceptedTotal: this.#acceptedTotal,
+      acceptedInBlock: this.#acceptedInBlock,
+      counts: [...this.#counts],
+    };
+  }
+
+  public restore(snapshot: { acceptedTotal: number; acceptedInBlock: number; counts: number[] }): void {
+    this.#acceptedTotal = snapshot.acceptedTotal;
+    this.#acceptedInBlock = snapshot.acceptedInBlock;
+    this.#counts = [...snapshot.counts];
+  }
+
   public record(question: AnyPatQuestion): void {
     const letter = question.correctChoiceIndex;
     while (this.#counts.length <= letter) this.#counts.push(0);
@@ -267,36 +466,154 @@ const increment = (counts: Record<string, number>, key: string): void => {
   counts[key] = (counts[key] ?? 0) + 1;
 };
 
+/**
+ * Mutable batch counters. Everything except the attempt/generated tallies
+ * lives here so a throwing group can snapshot-and-restore the rejected-side
+ * counters; accepted-side counters are only touched at group commit.
+ */
+interface MutableBatchState {
+  rejected: Record<string, number>;
+  acceptedByCategory: Record<string, number>;
+  acceptedByDifficulty: Record<string, number>;
+  rejectedByCategory: Record<string, number>;
+  rejectedByDifficulty: Record<string, number>;
+  acceptedByAnswerLetter: Record<string, number>;
+  acceptedByCategoryAnswerLetter: Record<string, Record<string, number>>;
+  acceptedByCategoryDifficulty: Record<string, Record<string, number>>;
+  difficultyFallbacksByCategory: Record<string, number>;
+  difficultyFallbackTransitions: Record<string, number>;
+  rejectedTotal: number;
+  answerBalanceRejected: number;
+  exactDuplicateRejected: number;
+  nearDuplicateRejected: number;
+  validationRejected: number;
+  groupRollbackRejected: number;
+  difficultyFallbacks: number;
+}
+
+const newMutableBatchState = (): MutableBatchState => ({
+  rejected: {},
+  acceptedByCategory: {},
+  acceptedByDifficulty: {},
+  rejectedByCategory: {},
+  rejectedByDifficulty: {},
+  acceptedByAnswerLetter: {},
+  acceptedByCategoryAnswerLetter: {},
+  acceptedByCategoryDifficulty: {},
+  difficultyFallbacksByCategory: {},
+  difficultyFallbackTransitions: {},
+  rejectedTotal: 0,
+  answerBalanceRejected: 0,
+  exactDuplicateRejected: 0,
+  nearDuplicateRejected: 0,
+  validationRejected: 0,
+  groupRollbackRejected: 0,
+  difficultyFallbacks: 0,
+});
+
+/**
+ * Generates a batch category by category. Each candidate group (a single
+ * question, or a shared-figure Cube Counting group) is transactional:
+ * members are balance-checked, validated, and exact-duplicate-checked into
+ * a staging list, and only committed — questions, stats, answer-balance
+ * state, difficulty-quota consumption, and duplicate-detector records —
+ * once the whole group has been processed without throwing. If a member
+ * throws (validation failure, engine error), every staged accept and every
+ * not-yet-evaluated member is rolled back and counted under
+ * `group-rollback`; the throwing candidate is counted once under its own
+ * reason. Rejections recorded earlier in the same group are likewise
+ * rolled back into that accounting, so no candidate is ever counted twice
+ * and `generated === accepted + rejectedTotal` holds at all times.
+ *
+ * Duplicate handling is split to keep rollback possible: semantic exact/near
+ * duplicates (against committed, existing-bank, and staged questions) and
+ * duplicate ids are pre-checked without mutating the detector, and
+ * `duplicateDetector.acceptDetailed` is called only at commit.
+ *
+ * Failure is atomic at batch level too: if a category cannot reach its
+ * requested count within the attempt budget, a {@link GenerationTargetError}
+ * (with a counts snapshot in `details`) is thrown and no partial result is
+ * returned.
+ */
 export const generateBatch = async (
   engine: PatEngine,
   config: BatchConfig,
 ): Promise<BatchResult> => {
+  validateBatchConfig(config);
   const questions: AnyPatQuestion[] = [];
   const traces: CandidateTrace[] = [];
-  const duplicateDetector = new QuestionDuplicateDetector();
-  const rejected: Record<string, number> = {};
-  const acceptedByCategory: Record<string, number> = {};
-  const acceptedByDifficulty: Record<string, number> = {};
-  const rejectedByCategory: Record<string, number> = {};
-  const rejectedByDifficulty: Record<string, number> = {};
-  const acceptedByAnswerLetter: Record<string, number> = {};
-  const acceptedByCategoryAnswerLetter: Record<string, Record<string, number>> = {};
-  const acceptedByCategoryDifficulty: Record<string, Record<string, number>> = {};
-  const difficultyFallbacksByCategory: Record<string, number> = {};
-  const difficultyFallbackTransitions: Record<string, number> = {};
+  const existingQuestions = config.existingQuestions ?? [];
+  const duplicateDetector = new QuestionDuplicateDetector(existingQuestions);
+  const committedIds = new Set(existingQuestions.map(({ id }) => id));
+  let state = newMutableBatchState();
   let generated = 0;
-  let answerBalanceRejected = 0;
-  let difficultyFallbacks = 0;
+  let attempts = 0;
+  let failedAttempts = 0;
+  const attemptsByCategory: Record<string, number> = {};
+  const failedAttemptsByCategory: Record<string, number> = {};
+
+  const rejectCandidate = (
+    reason: string,
+    type: PatQuestionType,
+    difficulty: DifficultyBand,
+    kind?: "answer-balance" | "exact-duplicate" | "near-duplicate" | "validation" | "group-rollback",
+  ): void => {
+    increment(state.rejected, reason);
+    increment(state.rejectedByCategory, type);
+    increment(state.rejectedByDifficulty, String(difficulty));
+    state.rejectedTotal += 1;
+    if (kind === "answer-balance") state.answerBalanceRejected += 1;
+    else if (kind === "exact-duplicate") state.exactDuplicateRejected += 1;
+    else if (kind === "near-duplicate") state.nearDuplicateRejected += 1;
+    else if (kind === "validation") state.validationRejected += 1;
+    else if (kind === "group-rollback") state.groupRollbackRejected += 1;
+  };
+
+  const recordAcceptedStats = (
+    question: AnyPatQuestion,
+    type: PatQuestionType,
+    difficulty: DifficultyBand,
+  ): void => {
+    increment(state.acceptedByCategory, type);
+    const bandKey = String(question.difficulty.band);
+    increment(state.acceptedByDifficulty, bandKey);
+    const categoryDifficultyCounts = state.acceptedByCategoryDifficulty[type] ??= {};
+    increment(categoryDifficultyCounts, bandKey);
+
+    const letterCounts = state.acceptedByCategoryAnswerLetter[type] ??= {};
+    for (let index = 0; index < question.choices.length; index += 1) {
+      letterCounts[answerLetter(index)] ??= 0;
+    }
+    increment(letterCounts, answerLetter(question.correctChoiceIndex));
+    increment(state.acceptedByAnswerLetter, answerLetter(question.correctChoiceIndex));
+
+    const downgradedFrom = typeof question.metadata.downgradedFrom === "number"
+      ? question.metadata.downgradedFrom
+      : undefined;
+    const effectiveDifficulty = typeof question.metadata.effectiveDifficulty === "number"
+      ? question.metadata.effectiveDifficulty
+      : undefined;
+    const fallbackFrom = downgradedFrom ?? difficulty;
+    const fallbackTo = effectiveDifficulty ?? question.difficulty.band;
+    const isFallback = (downgradedFrom !== undefined && downgradedFrom !== fallbackTo)
+      || (effectiveDifficulty !== undefined && effectiveDifficulty !== difficulty)
+      || question.difficulty.band !== difficulty;
+    if (isFallback) {
+      state.difficultyFallbacks += 1;
+      increment(state.difficultyFallbacksByCategory, type);
+      increment(state.difficultyFallbackTransitions, `${fallbackFrom}->${fallbackTo}`);
+    }
+  };
 
   for (const [type, requested] of Object.entries(config.categories) as Array<[PatQuestionType, number]>) {
     let accepted = 0;
-    let attempts = 0;
+    let categoryAttempts = 0;
     const difficultyRequest = config.categoryDifficulty?.[type] ?? config.difficulty;
     // Remaining requested bands, in planned (seed-shuffled) order. Each
-    // acceptance consumes one occurrence of the band that was requested for
-    // that candidate, so range/mix quotas hold exactly even when a grouped
-    // generator (Cube Counting) accepts several questions at one band or a
-    // generator reports a downgraded effective band.
+    // committed acceptance consumes one occurrence of the band that was
+    // requested for that candidate, so range/mix quotas hold exactly even
+    // when a grouped generator (Cube Counting) accepts several questions at
+    // one band or a generator reports a downgraded effective band.
     const remainingDifficulties = plannedDifficultySequence(
       difficultyRequest,
       requested,
@@ -304,14 +621,22 @@ export const generateBatch = async (
     );
     const answerBalance = new AnswerBalanceTracker(requested);
     const maximumAttempts = requested * (config.maxAttemptsPerQuestion ?? 20);
-    while (accepted < requested && attempts < maximumAttempts) {
-      const candidateSeed = `${config.seed}:${type}:${attempts}`;
+    while (accepted < requested && categoryAttempts < maximumAttempts) {
+      const candidateSeed = `${config.seed}:${type}:${categoryAttempts}`;
       const difficulty = remainingDifficulties[0];
       if (difficulty === undefined) break;
       const start = performance.now();
       const acceptedBefore = accepted;
       let lastRejectionReason: string | undefined;
+      categoryAttempts += 1;
       attempts += 1;
+      increment(attemptsByCategory, type);
+      // Snapshot for group rollback: rejected-side counters and the
+      // tentative balance records of staged members.
+      const stateSnapshot = structuredClone(state);
+      const balanceSnapshot = answerBalance.snapshot();
+      let group: readonly AnyPatQuestion[] | undefined;
+      let failingIndex = -1;
       try {
         const remainingTotal = requested - accepted;
         // Cube Counting questions intentionally share one figure in groups of
@@ -324,68 +649,108 @@ export const generateBatch = async (
             remainingDifficulties.filter((band) => band === difficulty).length,
           )
           : 1;
-        const group = await engine.generateCandidateGroup(
+        group = await engine.generateCandidateGroup(
           { type, seed: candidateSeed, difficulty },
           maximumGroupCount,
         );
         generated += group.length;
-        for (const question of group) {
-          if (accepted >= requested) break;
+        if (group.length === 0) {
+          failedAttempts += 1;
+          increment(failedAttemptsByCategory, type);
+          traces.push({
+            candidateId: candidateSeed,
+            seed: candidateSeed,
+            type,
+            durationMs: performance.now() - start,
+            accepted: false,
+            rejectionReason: "empty-group",
+          });
+          continue;
+        }
+        const staged: AnyPatQuestion[] = [];
+        const stagedIds = new Set<string>();
+        for (let index = 0; index < group.length; index += 1) {
+          const question = group[index] as AnyPatQuestion;
+          failingIndex = index;
+          if (accepted + staged.length >= requested) {
+            rejectCandidate("surplus", type, difficulty);
+            lastRejectionReason = "surplus";
+            continue;
+          }
           // Balance check first: it is cheap, and a discarded candidate
           // needs no solver validation. Its fingerprint is not recorded, so
           // uniqueness is judged only among accepted questions.
           if (!answerBalance.allows(question)) {
-            answerBalanceRejected += 1;
-            increment(rejected, "answer-balance");
-            increment(rejectedByCategory, type);
-            increment(rejectedByDifficulty, String(difficulty));
+            rejectCandidate("answer-balance", type, difficulty, "answer-balance");
             lastRejectionReason = "answer-balance";
             continue;
           }
           const validation = await engine.validateAsync(question);
           if (!validation.passed) throw new Error(`validation:${validation.failures.join(",")}`);
-          if (!duplicateDetector.accept(question)) {
-            increment(rejected, "duplicate");
-            increment(rejectedByCategory, type);
-            increment(rejectedByDifficulty, String(difficulty));
-            lastRejectionReason = "duplicate";
+          // Id uniqueness guard: ids are content fingerprints, so the same
+          // seed at another band (or an existing-bank question) can collide
+          // even when the semantics differ; never emit a duplicate id.
+          if (committedIds.has(question.id) || stagedIds.has(question.id)) {
+            rejectCandidate("duplicate-id", type, difficulty, "exact-duplicate");
+            lastRejectionReason = "duplicate-id";
             continue;
           }
+          // Semantic dedup pre-check (non-mutating): exact and near
+          // duplicates of committed/existing questions, plus staged
+          // siblings within this group.
+          const duplicate = duplicateDetector.check(question);
+          const stagedDuplicate = staged.length === 0
+            ? undefined
+            : new QuestionDuplicateDetector(staged).check(question);
+          const duplicateStatus = duplicate.status !== "new"
+            ? duplicate.status
+            : stagedDuplicate?.status;
+          if (duplicateStatus === "exact" || duplicateStatus === "near") {
+            const reason = duplicateStatus === "exact" ? "duplicate" : "duplicate-near";
+            rejectCandidate(
+              reason,
+              type,
+              difficulty,
+              duplicateStatus === "exact" ? "exact-duplicate" : "near-duplicate",
+            );
+            lastRejectionReason = reason;
+            continue;
+          }
+          staged.push(question);
+          stagedIds.add(question.id);
+          // Tentative: restored on rollback, and re-recorded for survivors
+          // only at commit (a near-duplicate drop must not consume balance).
+          answerBalance.record(question);
+        }
+        failingIndex = -1;
+        // Commit: pre-checked above, so acceptDetailed should admit every
+        // staged question; a refusal here (defensive) is classified by its
+        // exact/near status and only that question is dropped.
+        const survivors: AnyPatQuestion[] = [];
+        for (const question of staged) {
+          const result = duplicateDetector.acceptDetailed(question);
+          if (result.status === "new") {
+            committedIds.add(question.id);
+            survivors.push(question);
+          } else {
+            const reason = result.status === "exact" ? "duplicate" : "duplicate-near";
+            rejectCandidate(
+              reason,
+              type,
+              difficulty,
+              result.status === "exact" ? "exact-duplicate" : "near-duplicate",
+            );
+            lastRejectionReason = reason;
+          }
+        }
+        answerBalance.restore(balanceSnapshot);
+        for (const question of survivors) {
           questions.push(question);
           accepted += 1;
           answerBalance.record(question);
           const consumedIndex = remainingDifficulties.indexOf(difficulty);
           if (consumedIndex >= 0) remainingDifficulties.splice(consumedIndex, 1);
-
-          increment(acceptedByCategory, type);
-          const bandKey = String(question.difficulty.band);
-          increment(acceptedByDifficulty, bandKey);
-          const categoryDifficultyCounts = acceptedByCategoryDifficulty[type] ??= {};
-          increment(categoryDifficultyCounts, bandKey);
-
-          const letterCounts = acceptedByCategoryAnswerLetter[type] ??= {};
-          for (let index = 0; index < question.choices.length; index += 1) {
-            letterCounts[answerLetter(index)] ??= 0;
-          }
-          increment(letterCounts, answerLetter(question.correctChoiceIndex));
-          increment(acceptedByAnswerLetter, answerLetter(question.correctChoiceIndex));
-
-          const downgradedFrom = typeof question.metadata.downgradedFrom === "number"
-            ? question.metadata.downgradedFrom
-            : undefined;
-          const effectiveDifficulty = typeof question.metadata.effectiveDifficulty === "number"
-            ? question.metadata.effectiveDifficulty
-            : undefined;
-          const fallbackFrom = downgradedFrom ?? difficulty;
-          const fallbackTo = effectiveDifficulty ?? question.difficulty.band;
-          const isFallback = (downgradedFrom !== undefined && downgradedFrom !== fallbackTo)
-            || (effectiveDifficulty !== undefined && effectiveDifficulty !== difficulty)
-            || question.difficulty.band !== difficulty;
-          if (isFallback) {
-            difficultyFallbacks += 1;
-            increment(difficultyFallbacksByCategory, type);
-            increment(difficultyFallbackTransitions, `${fallbackFrom}->${fallbackTo}`);
-          }
+          recordAcceptedStats(question, type, difficulty);
         }
         traces.push({
           candidateId: group[0]?.id ?? candidateSeed,
@@ -398,13 +763,34 @@ export const generateBatch = async (
             : { rejectionReason: lastRejectionReason ?? "duplicate" }),
         });
       } catch (error) {
-        generated += 1;
+        // Roll the whole group back: counters and balance return to their
+        // pre-group state (nothing was committed, so questions, difficulty
+        // quotas, and the detector need no undo), then each returned
+        // candidate is counted exactly once — the throwing one under its
+        // own reason, every other member under `group-rollback`. A
+        // generation throw returned no candidates, so it counts only as a
+        // failed attempt, never as a generated/rejected question.
+        state = stateSnapshot;
+        answerBalance.restore(balanceSnapshot);
+        failedAttempts += 1;
+        increment(failedAttemptsByCategory, type);
         const reason = error instanceof Error ? error.message : "unknown-error";
-        increment(rejected, reason);
-        increment(rejectedByCategory, type);
-        increment(rejectedByDifficulty, String(difficulty));
+        if (group !== undefined) {
+          for (let index = 0; index < group.length; index += 1) {
+            if (index === failingIndex) {
+              rejectCandidate(
+                reason,
+                type,
+                difficulty,
+                reason.startsWith("validation:") ? "validation" : undefined,
+              );
+            } else {
+              rejectCandidate("group-rollback", type, difficulty, "group-rollback");
+            }
+          }
+        }
         traces.push({
-          candidateId: candidateSeed,
+          candidateId: group?.[0]?.id ?? candidateSeed,
           seed: candidateSeed,
           type,
           durationMs: performance.now() - start,
@@ -414,7 +800,19 @@ export const generateBatch = async (
       }
     }
     if (accepted < requested) {
-      throw new GenerationTargetError(`Generated ${accepted}/${requested} ${type} questions after ${attempts} attempts`);
+      throw new GenerationTargetError(
+        `Generated ${accepted}/${requested} ${type} questions after ${categoryAttempts} attempts`,
+        {
+          category: type,
+          requested,
+          accepted,
+          attempts: categoryAttempts,
+          maxAttempts: maximumAttempts,
+          generated,
+          rejected: { ...state.rejected },
+          failedAttempts,
+        },
+      );
     }
   }
   return {
@@ -422,18 +820,28 @@ export const generateBatch = async (
     stats: {
       generated,
       accepted: questions.length,
-      rejected,
-      acceptedByCategory,
-      acceptedByDifficulty,
-      rejectedByCategory,
-      rejectedByDifficulty,
-      acceptedByAnswerLetter,
-      acceptedByCategoryAnswerLetter,
-      acceptedByCategoryDifficulty,
-      answerBalanceRejected,
-      difficultyFallbacks,
-      difficultyFallbacksByCategory,
-      difficultyFallbackTransitions,
+      rejected: state.rejected,
+      rejectedTotal: state.rejectedTotal,
+      attempts,
+      failedAttempts,
+      attemptsByCategory,
+      failedAttemptsByCategory,
+      duplicateRejected: state.exactDuplicateRejected + state.nearDuplicateRejected,
+      exactDuplicateRejected: state.exactDuplicateRejected,
+      nearDuplicateRejected: state.nearDuplicateRejected,
+      validationRejected: state.validationRejected,
+      groupRollbackRejected: state.groupRollbackRejected,
+      acceptedByCategory: state.acceptedByCategory,
+      acceptedByDifficulty: state.acceptedByDifficulty,
+      rejectedByCategory: state.rejectedByCategory,
+      rejectedByDifficulty: state.rejectedByDifficulty,
+      acceptedByAnswerLetter: state.acceptedByAnswerLetter,
+      acceptedByCategoryAnswerLetter: state.acceptedByCategoryAnswerLetter,
+      acceptedByCategoryDifficulty: state.acceptedByCategoryDifficulty,
+      answerBalanceRejected: state.answerBalanceRejected,
+      difficultyFallbacks: state.difficultyFallbacks,
+      difficultyFallbacksByCategory: state.difficultyFallbacksByCategory,
+      difficultyFallbackTransitions: state.difficultyFallbackTransitions,
     },
     traces,
   };

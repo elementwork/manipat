@@ -234,7 +234,7 @@ export const generateAngleQuestion = (
     downgradedFrom: null,
   };
   const base: AngleQuestion = {
-    id: `angle-${itemFingerprint}`,
+    id: `angle-${fingerprint64(`${seed}:${difficulty}:${itemFingerprint}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
     engineVersion: "0.1.0",
     type: "angle",
     seed,

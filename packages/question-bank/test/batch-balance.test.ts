@@ -257,7 +257,15 @@ describe("batch answer balancing and difficulty distribution", () => {
           seed: request.seed,
           templateId: "stub",
           templateVersion: 1,
-          prompt: { items: [], svg: "<svg></svg>" },
+          prompt: {
+            // Distinct angle sets per candidate: identical stubs would be
+            // semantic near-duplicates under batch-6 dedup.
+            items: [0, 1, 2, 3].map((item) => ({
+              id: item + 1,
+              angleDegrees: 18 + item * 9 + index * 3,
+            })),
+            svg: "<svg></svg>",
+          },
           choices: letters.map((letter) => ({ order: [letter] })),
           correctChoiceIndex: letters[index % letters.length],
           explanation: { type: "angle", measuredDegrees: {}, orderSmallestToLargest: [] },
