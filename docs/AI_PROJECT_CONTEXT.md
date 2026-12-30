@@ -618,26 +618,31 @@ src/voxels.ts
 +Z = up
 ```
 
-TFE projection frames:
+TFE projection frames (`viewDirection` = direction the camera looks; camera
+sits at `-viewDirection`; every frame is right-handed:
+`imageRight x imageUp = -viewDirection`):
 
 ```text
-FRONT
-viewDirection = [0,-1,0]
+FRONT (camera on the front -Y side, looking toward +Y/back)
+viewDirection = [0,1,0]
 imageRight    = [1,0,0]
 imageUp       = [0,0,1]
 
-TOP
+TOP (camera at +Z, looking down)
 viewDirection = [0,0,-1]
 imageRight    = [1,0,0]
 imageUp       = [0,1,0]
 
-RIGHT_END
+RIGHT_END (camera at +X right side, looking toward origin)
 viewDirection = [-1,0,0]
 imageRight    = [0,1,0]
 imageUp       = [0,0,1]
 ```
 
-Three.js camera presets must remain aligned with these mathematical frames.
+Three.js camera presets must remain aligned with these mathematical frames
+(front camera at -Y, screen-right +X). Corrected 2026-12-30: FRONT previously
+had `viewDirection = [0,-1,0]`, a left-handed frame that computed visibility
+from the back while drawing +X to the right (audit P0-2).
 
 ## 12.2 Browser controls
 
@@ -841,12 +846,28 @@ Forward/reverse animation must be derived from canonical fold geometry; reverse 
 Truth:
 
 ```text
-orthographic silhouette/cross-section of canonical 3D solid
+orthographic silhouette/cross-section of canonical 3D solid,
+all disjoint outer components preserved (holes dropped, islands kept)
 ```
 
-Prompt uses a pictorial/isometric-style object.
+Prompt uses a shaded pictorial/isometric-style object whose azimuth spin
+({0, 90, 180, 270} about +Z, recorded as `metadata.pictorialSpin`) is chosen
+so the silhouette-defining edges are maximally visible; seeds whose best
+spin hides too much of the decisive outline are rejected.
+
+Decision (2026-12-30): in-plane rotation and mirror/inverse variants of the
+correct silhouette are equivalent correct openings (arbitrary rotation
+before entering, entry from either direction) and must never be distractors.
+Full equivalence checking lands in batch 2; do not hard-code the opposite.
 
 Harder bands use richer multi-feature source geometry and higher projection complexity.
+
+Shared display scale (Aperture, TFE, Form): prompt/given and all choices in
+one question use model units as SVG units (`data-display-scale="1"`) with an
+identical square viewBox (Form: identical viewBox size, translation-only
+origins). Exam layout must render all SVGs of a question at the same CSS
+width to preserve true relative scale. Validators verify this from the
+rendered SVGs, not metadata alone.
 
 ## 16.2 View Recognition / TFE
 
@@ -877,6 +898,12 @@ Truth:
 ```text
 discrete fold/layer state + exact reverse unfolding of punches
 ```
+
+Decision (2026-12-30): half-holes are supported with precise semantics — a
+punch may sit on a fold line / folded edge, so only a half-circle is punched
+while folded; unfolding mirror-completes it into a complete round hole. The
+final answer pattern contains complete holes only, never half-holes.
+Implementation is batch 4; until then punches stay at grid centers.
 
 ## 16.5 Cube Counting
 

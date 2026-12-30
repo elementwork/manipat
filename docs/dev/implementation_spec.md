@@ -359,21 +359,30 @@ Use a right-handed coordinate system:
 +Z = up
 ```
 
-Canonical orthographic views:
+Canonical orthographic views. `viewDirection` is the direction the camera
+looks (from the camera toward the object); the camera sits at
+`-viewDirection`. Every frame must be right-handed:
+`imageRight x imageUp = -viewDirection`.
 
 ```text
-FRONT: view along -Y; image horizontal = +X; image vertical = +Z
-TOP:   view along -Z; image horizontal = +X; image vertical = +Y
-END:   view along -X; image horizontal = +Y; image vertical = +Z
+FRONT: camera at -Y (front side), viewDirection = [0,+1,0] (toward back);
+       imageRight = +X; imageUp = +Z
+TOP:   camera at +Z, viewDirection = [0,0,-1];
+       imageRight = +X; imageUp = +Y
+END:   camera at +X (right side), viewDirection = [-1,0,0];
+       imageRight = +Y; imageUp = +Z
 ```
 
-Document whether the end view is right-side or left-side and keep the convention immutable.
+END is the right-side view. Keep this convention immutable and identical in
+the geometry frames, the Three.js camera presets, and all documentation.
 
-Recommended:
-
-```text
-END = right-side view, camera located at +X looking toward origin (-X)
-```
+> Correction (2026-12-30, audit P0-2): FRONT previously read "view along -Y"
+> with image horizontal +X, which is left-handed — visibility was computed
+> from the back (+Y) while +X was drawn to the right, a hybrid image no real
+> viewpoint produces, and the Three.js front camera mirrored the printed
+> view. The table above is the corrected convention, locked by the
+> asymmetric front/back pocket oracle test in
+> `packages/geometry/test/front-frame.test.ts`.
 
 ## 5.2 Units
 
@@ -856,12 +865,13 @@ function projectSilhouette(
 ): CanonicalSection2D;
 ```
 
-Canonical frames:
+Canonical frames (values per §5.1; right-handed,
+`imageRight x imageUp = -viewDirection`):
 
 ```ts
-FRONT_FRAME
-TOP_FRAME
-RIGHT_END_FRAME
+FRONT_FRAME     = { viewDirection: [0, 1, 0],  imageRight: [1, 0, 0], imageUp: [0, 0, 1] }
+TOP_FRAME       = { viewDirection: [0, 0, -1], imageRight: [1, 0, 0], imageUp: [0, 1, 0] }
+RIGHT_END_FRAME = { viewDirection: [-1, 0, 0], imageRight: [0, 1, 0], imageUp: [0, 0, 1] }
 ```
 
 For arbitrary aperture orientation, derive an orthonormal projection frame from a seeded orientation.
@@ -931,9 +941,14 @@ Procedure:
 1. orient solid;
 2. project to XY with Manifold `project()`;
 3. normalize CrossSection;
-4. canonicalize polygon orientation;
+4. canonicalize polygon orientation, **preserving every disjoint outer
+   component** (a fork/bridge projection can be two separate blocks; all of
+   them belong to the opening). Interior hole contours are dropped — they do
+   not affect fit — but an island inside a void is material and is kept as
+   its own component. Classification is by containment depth (even = outer,
+   odd = hole);
 5. remove insignificant micro-segments;
-6. compute fingerprint;
+6. compute fingerprint over all components;
 7. treat resulting section as correct aperture geometry.
 
 ## 16.2 Question rendering
@@ -943,25 +958,64 @@ Question object:
 - Three.js orthographic camera;
 - isometric/pictorial orientation;
 - parallel projection;
-- minimal shading;
+- minimal shading: front-facing faces are filled with Lambertian gray
+  shading under the visible-edge line art (no pure-wireframe Necker
+  ambiguity);
 - high-contrast edges;
 - neutral background;
-- consistent object scale.
+- consistent object scale (see shared display scale below);
+- pictorial azimuth chosen from spins {0, 90, 180, 270} about +Z so the
+  target silhouette's defining edges are maximally visible; reject the seed
+  when even the best spin hides too much of the decisive outline (current
+  floor: 30% length-weighted decisive-edge visibility). This is an
+  edge-level proxy — semantic features have no triangle-level identity yet,
+  so per-feature visible-area checks await that mapping.
 
 Answers:
 
-- SVG silhouettes;
+- SVG silhouettes (one outline per disjoint component);
 - equal display envelopes;
 - equal apparent stroke;
 - randomized answer position.
 
+### Shared display scale (Aperture, TFE, Form Development)
+
+Within one question, prompt/given and all choices share a single
+model-unit-to-display scale — per-figure renormalization is forbidden,
+because size itself is part of the task (Research §3.1 rule 3, §5.2, §6.3):
+
+- SVG user units are model units: every figure carries
+  `data-display-scale="1"` (1 SVG unit = 1 model unit).
+- Aperture and TFE: every SVG in the question shares the identical square
+  viewBox (same origin and size), computed from prompt/given plus all
+  choices. Form Development: net and choices share the identical square
+  viewBox *size*; origins may differ by translation only.
+- Question metadata records `displayScale` and the shared viewBox (or its
+  size for Form).
+- Validators must verify the scale from the rendered SVGs themselves
+  (declared scale, viewBox equality, and serialized geometry extent equal
+  to the model-unit extent), not from metadata alone.
+- Layout contract for exam HTML: render all SVGs of a question at the same
+  CSS width (height follows from the shared aspect ratio). Rendering the
+  prompt larger than the choices reintroduces the scale mismatch.
+
 ## 16.3 Physical fit model
+
+**Decision (2026-12-30): rotation/mirror equivalence.** The object may be
+rotated arbitrarily before entering and may enter from either direction, so
+in-plane rotation and mirror/inverse variants of the correct silhouette are
+equivalent correct openings. The correct aperture may be presented rotated;
+a rotated or mirrored copy of the correct silhouette must never be used as a
+distractor. Batch 2 implements the full equivalence check
+(`silhouetteEquivalent` with rotation + reflection over all 6 principal
+projections); batch 1 code must not hard-code the opposite assumption. This
+resolves the Research §3.1 vs §5.3 tension in favor of §3.1.
 
 Implement two modes explicitly.
 
 ### Mode A: exact projection silhouette
 
-An opening matches the exact orthographic silhouette of the target orientation.
+An opening matches the exact orthographic silhouette of the target orientation, up to in-plane rotation and mirror equivalence per the decision above.
 
 ### Mode B: physical containment
 
@@ -993,7 +1047,9 @@ Mutation families:
 - remove concavity;
 - add concavity;
 - shift feature;
-- mirror feature;
+- mirror feature (a local feature mirrored within the outline — **not** a
+  whole-silhouette mirror, which is equivalent to the correct opening per
+  the 2026-12-30 decision in §16.3 and must never be a distractor);
 - round/straight substitution;
 - incorrect cylindrical projection width;
 - wrong projection axis;
@@ -1021,10 +1077,15 @@ interface ApertureDistractorReason {
 Reject unless:
 
 - correct opening matches;
-- each distractor fails matching/containment;
+- each distractor fails matching/containment, where matching is up to
+  rotation/mirror equivalence (§16.3 decision; full check lands in batch 2);
 - no two choices are equivalent within tolerance;
 - silhouette is visually meaningful;
-- silhouette complexity is within configured range.
+- silhouette complexity is within configured range;
+- prompt and choices share one display scale, verified from the SVGs
+  (§16.2 shared display scale);
+- the pictorial is shaded and its recorded decisive-edge visibility is at
+  or above the floor (§16.2).
 
 ## 16.6 Difficulty
 
@@ -1314,6 +1375,16 @@ A punch affects every layer present under the punch coordinate.
 
 Persist which layer instances were punched.
 
+**Decision (2026-12-30): half-holes are supported, with precise semantics.**
+A punch may sit exactly on a fold line / folded edge (including partial
+folds), so while folded only a half-circle is punched; unfolding
+mirror-completes it into a **complete round hole**. The final answer pattern
+contains complete holes only — never half-holes. Batch 4 implements punch
+positions on fold lines/edges with this completion rule (folded diagram
+shows the half-circle; unfolded pattern shows the full circle, exactly one
+hole from that punch position, not a mirrored pair). Until batch 4, punches
+remain at grid centers and this decision is documentation only.
+
 ## 19.5 Unfold
 
 Reverse fold transformations in reverse order.
@@ -1339,11 +1410,16 @@ Mutation families:
 
 Reject if:
 
-- punches lie on ambiguous boundaries;
+- punches lie on ambiguous boundaries (a punch exactly on a fold line /
+  folded edge is **not** ambiguous — it is the supported half-hole case of
+  §19.4, completed to a full round hole on unfolding; ambiguity means
+  positions that are neither cleanly interior nor exactly on a fold
+  line/edge);
 - hole copies overlap closer than threshold unless intended;
 - final answer has symmetry causing duplicate choices;
 - fold leaves degenerate layer;
-- punch intersects fold line within tolerance;
+- punch intersects a fold line without being centered on it (partial
+  overlap that is neither a clean interior punch nor the §19.4 half-hole);
 - multiple choices canonicalize to same result.
 
 ---
@@ -2606,7 +2682,9 @@ Acceptance:
 reflection property tests pass
 fold/unfold round-trip fixtures pass
 unique answer validator required
-no punch on fold/boundary ambiguity
+no ambiguous punch boundary positions (a punch centered exactly on a fold
+line/edge is the supported half-hole case, §19.4, completed to a full round
+hole on unfolding — batch 4)
 ```
 
 ---
@@ -2706,6 +2784,17 @@ hidden-line convention
 aperture exact-match vs containment
 paper-fold punch boundary policy
 cube painting convention
+```
+
+Decisions already made (2026-12-30) — do not reopen without the user:
+
+```text
+END view = right-side (camera at +X), FRONT camera at -Y looking toward +Y (§5.1)
+Aperture rotation/mirror variants of the correct silhouette are equivalent
+  correct openings, never distractors (§16.3; full equivalence check in batch 2)
+Paper half-holes supported: punch may sit on a fold line/edge, half-circle
+  while folded, mirror-completed to a complete round hole when unfolded;
+  final pattern never contains half-holes (§19.4; implementation in batch 4)
 ```
 
 ## 36.3 No pixel-based correctness

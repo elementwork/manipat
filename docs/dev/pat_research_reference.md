@@ -52,6 +52,7 @@ Each subtype gets 15 questions, delivered as a fixed, uninterrupted block (Apert
   5. Exactly one correct aperture per item.
 - **Practical rule of thumb (from every prep source):** the correct answer is almost always one of the object's 3 primary orthogonal projections (top-down, front, side) — occasionally its mirror/inverse.
 - **Distractor patterns:** wrong proportions in one dimension, an extra or missing protrusion, correct silhouette but rotated incorrectly.
+- **Project decision (2026-12-30, resolves the §3.1 vs §5.3 tension):** in-plane rotation and mirror/inverse entry count as **equivalent**. The object may be rotated arbitrarily before entering and may enter from either direction, so a correct aperture may be presented rotated, and a rotated or mirrored copy of the correct silhouette is a *correct* opening — it must never be used as a distractor, and equivalence checking (batch 2) must treat rotation/mirror variants of the correct silhouette as matches. This overrides the §5.3 "mirror-image opening" distractor pattern and the "rotated incorrectly" pattern above wherever they conflict.
 
 ### 3.2 View Recognition ("Top-Front-End" / "TFE" / Orthographic Projections)
 **Answer choices: 4** (confirmed in official instructions)
@@ -75,7 +76,8 @@ Each subtype gets 15 questions, delivered as a fixed, uninterrupted block (Apert
 **Answer choices: 5**
 
 - A flat square starts unfolded; **dashed lines = original/reference position, solid lines = current folded position**. The paper folds (never rotates/twists) some number of times — officially described as "**one to three folds**" in ADA's own published sample materials, though some current prep generators extend to 3–4. After the last fold, one or more holes are punched; you determine the unfolded pattern.
-- Answer grid is always a **4×4 grid = 16 fixed possible hole positions** (filled circle = hole, open circle = none). No "half-holes" or off-grid positions ever appear.
+- Answer grid is always a **4×4 grid = 16 fixed possible hole positions** (filled circle = hole, open circle = none). No "half-holes" or off-grid positions ever appear **in the final unfolded pattern**.
+- **Project decision (2026-12-30, half-hole semantics):** a punch may sit exactly on a fold line / folded edge, so while folded only a half-circle is punched; unfolding mirror-completes it into a **complete round hole**. The final answer pattern therefore contains complete holes only, never half-holes. Batch 4 implements punch positions on fold lines/edges with this completion rule; until then punches stay at grid centers. This is consistent with the §8 edge/half-punch case below and does not contradict the 4×4 final-pattern rule above.
 - **Governing principle:** holes reflect across each fold's line of symmetry as the paper is virtually unfolded; a punch through multiple layers produces multiple holes, and mirrors compound across each successive fold that's undone.
 - Diagonal folds are always at exactly 45°, evenly bisecting grid squares — no other diagonal angle is used.
 
@@ -140,22 +142,22 @@ One pictorial object on one side, five lettered aperture outlines (A–E) on the
 
 ### 5.2 What actually gets drawn
 
-A subtlety worth building into a renderer deliberately: apertures show **only the outer boundary of the silhouette** — no internal lines, no overlapping edges from the object's internal features are drawn into the opening shape. It's a pure outline, not a line drawing. Object and apertures are drawn to identical scale, so a shape-correct-but-wrong-sized aperture is an explicitly sanctioned (official) distractor type, not just a shape mismatch.
+A subtlety worth building into a renderer deliberately: apertures show **only the outer boundary of the silhouette** — no internal lines, no overlapping edges from the object's internal features are drawn into the opening shape. It's a pure outline, not a line drawing. Object and apertures are drawn to identical scale, so a shape-correct-but-wrong-sized aperture is an explicitly sanctioned (official) distractor type, not just a shape mismatch. If a projection falls into **disjoint components** (e.g. a fork/bridge seen end-on), every component's outer boundary is part of the opening; dropping all but the largest block makes an opening the object cannot pass through. Interior hole contours, by contrast, do not affect fit and are not drawn. (Implemented 2026-12-30: prompt and choices share one model-unit display scale and one viewBox; see implementation_spec §16.2.)
 
 ### 5.3 Distractor taxonomy
 
 1. Correct outline shape, one dimension scaled wrong (too wide/narrow/tall)
 2. Correct outline, a protrusion added or removed
 3. A real silhouette of the object — but from a viewing axis that isn't one of the 6 valid ones
-4. A **mirror-image opening** — a left-right or top-bottom flip of the true silhouette, which looks right at a glance but fails once the object has any asymmetric feature (explicitly called out as a deliberate distractor pattern)
+4. A **mirror-image opening** — a left-right or top-bottom flip of the true silhouette, which looks right at a glance but fails once the object has any asymmetric feature (explicitly called out as a deliberate distractor pattern). **Superseded for this project by the 2026-12-30 decision in §3.1:** rotation/mirror variants of the correct silhouette are equivalent (the object may rotate arbitrarily and enter from either direction), so they must never be generated as distractors and must be treated as correct by equivalence checking. Items 1–3 above remain valid distractor families.
 
 ### 5.4 Generation algorithm (prose)
 
 1. Build the 3D solid using the CSG model from Section 4.1.
 2. Compute its silhouette — the 2D outer-boundary polygon only, discarding internal edges — under each of the 3 primary orthogonal projection directions (and their inverses, if the object is asymmetric enough for these to differ).
-3. The correct answer is one computed silhouette, rendered to exact scale.
-4. Generate each distractor by perturbing **one parameter** of that same silhouette (a scale factor on one axis, a resized/added/removed protrusion, or a reflection) — real distractors are near-misses, not wildly different shapes, so limiting each distractor to a single perturbation keeps difficulty realistic.
-5. **Built-in validation:** because the correct silhouette is computed straight from the solid's geometry, you can programmatically confirm no distractor accidentally matches it. This also flags a design trap: highly symmetric base primitives (a perfect cube, a perfect sphere) produce identical silhouettes from multiple directions, which collapses your answer-choice diversity — deliberately asymmetric base objects make better generator seeds.
+3. The correct answer is one computed silhouette, rendered to exact scale. Per the 2026-12-30 decision (§3.1), it may be presented rotated in-plane, and its mirror/inverse is equally correct.
+4. Generate each distractor by perturbing **one parameter** of that same silhouette (a scale factor on one axis, or a resized/added/removed protrusion — **not** a reflection, which is equivalent to the correct opening under the 2026-12-30 decision) — real distractors are near-misses, not wildly different shapes, so limiting each distractor to a single perturbation keeps difficulty realistic.
+5. **Built-in validation:** because the correct silhouette is computed straight from the solid's geometry, you can programmatically confirm no distractor accidentally matches it **under rotation/mirror equivalence** (batch 2 implements the full equivalence check; batch 1 must not hard-code the opposite assumption). This also flags a design trap: highly symmetric base primitives (a perfect cube, a perfect sphere) produce identical silhouettes from multiple directions, which collapses your answer-choice diversity — deliberately asymmetric base objects make better generator seeds.
 
 ---
 
@@ -165,7 +167,7 @@ This is the one subtype that requires genuine 3D visibility computation rather t
 
 ### 6.1 Fixed layout & view directions
 
-Positions are fixed and always labeled the same way: **Top view = upper-left, Front view = lower-left, End view = lower-right.** The three view directions are precisely defined: Top = looking straight down; Front = looking from the front toward the back; End = looking from the **right side** toward the left. Two of the three are given; the fourth answer-choice panel supplies the missing one.
+Positions are fixed and always labeled the same way: **Top view = upper-left, Front view = lower-left, End view = lower-right.** The three view directions are precisely defined: Top = looking straight down; Front = looking from the front toward the back; End = looking from the **right side** toward the left. Two of the three are given; the fourth answer-choice panel supplies the missing one. In this project's right-handed axes (+X right, +Y depth/back, +Z up): Front camera is on the −Y side looking along +Y with image-right +X; Top camera is at +Z looking along −Z with image-right +X and image-up +Y; End camera is at +X looking along −X with image-right +Y. (The front frame was corrected to this on 2026-12-30; it previously computed visibility from the back.) Given views and choices are drawn at one shared scale so width/depth/height correspondence can be judged directly (§6.3).
 
 ### 6.2 The line rules — three, not just one
 
@@ -243,7 +245,7 @@ Direct inspection of worked examples surfaces a real complication for the model 
 
 **Two more concrete conventions worth matching exactly:**
 - **Circle fill convention:** the punch mark in the *question's* final folded-state panel is drawn as a **white/open circle**; the resulting holes in the *answer choices'* unfolded grid are drawn as **black/filled circles**. Don't use the same fill style for both — it's a deliberate visual distinction in every real example inspected.
-- **Edge/half-punch case:** a punch centered exactly *on* a fold line renders as a **half-circle** in the folded diagram (since half the circle falls outside the current paper boundary and simply isn't there yet). This unfolds to **exactly one full circle**, not a mirrored pair — worth an explicit special case in the punch-placement logic rather than treating every punch as a generic interior point.
+- **Edge/half-punch case:** a punch centered exactly *on* a fold line / folded edge renders as a **half-circle** in the folded diagram (since half the circle falls outside the current paper boundary and simply isn't there yet). Unfolding mirror-completes it to **exactly one complete round hole** in the final pattern — never a half-hole in the answer choices, and not a mirrored pair of holes. **Project decision (2026-12-30):** this case is supported; batch 4 implements punch positions on fold lines/edges with the completion rule (see §3.4). It needs an explicit special case in the punch-placement logic rather than treating every punch as a generic interior point.
 
 ### 5.5 The unfolding algorithm
 

@@ -1,5 +1,6 @@
 import { EPS, type ValidationCheck, type Vec2 } from "@manipat/core";
 import { applyFold, createInitialFoldState, signedDistanceFromFold } from "./fold.js";
+import { paperPanelCount, renderFoldStep } from "./render.js";
 import { solvePaperFoldingQuestion } from "./solver.js";
 import type { PaperFoldingQuestion, PaperFoldingValidationResult } from "./types.js";
 
@@ -39,8 +40,18 @@ export const validatePaperFoldingQuestion = (
   const correct = question.choices[question.correctChoiceIndex]?.holes ?? [];
   const wrongDistances = question.choices.flatMap(({ holes }, index) =>
     index === question.correctChoiceIndex ? [] : [patternDistance(correct, holes)]);
+  const expectedPanelCount = paperPanelCount(question.prompt.folds);
+  // Panel sequence: original sheet, one panel after each fold, punch panel.
+  // Comparing against a fresh render of each step also proves the first panel
+  // is the unfolded sheet rather than the state after fold 1.
+  const panelSequenceMatches = question.prompt.stepSvgs.length === expectedPanelCount
+    && question.prompt.stepSvgs.every((svg, step) =>
+      svg === renderFoldStep(question.prompt.folds, question.prompt.punches, step));
   const checks = [
     check("fold-count", question.prompt.folds.length >= 1 && question.prompt.folds.length <= 3),
+    check("panel-count", question.prompt.stepSvgs.length === expectedPanelCount
+      && question.explanation.panelCount === expectedPanelCount),
+    check("panel-sequence", panelSequenceMatches),
     check("effective-folds", foldsReduceState(question)),
     check("choice-count", question.choices.length === 5),
     check("unique-choices", new Set(question.choices.map(({ fingerprint }) => fingerprint)).size === 5),

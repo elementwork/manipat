@@ -5,6 +5,8 @@ import {
   createNet,
   createFormDevelopmentPreview,
   generateFormDevelopmentQuestion,
+  parseSvgDisplayScale,
+  parseSvgViewBox,
   validateFormDevelopmentQuestion,
   verifyNet,
 } from "../src/index.js";
@@ -63,4 +65,41 @@ describe("form development", () => {
     expect(netLayouts).toEqual(new Set(["strip-split-a", "strip-split-b", "fan-hub"]));
     expect(geometries.size).toBeGreaterThan(1_900);
   }, 120_000);
+
+  it("shares one display scale between the net and all choices", () => {
+    const question = generateFormDevelopmentQuestion("form-scale-check", 3);
+    const svgs = [question.prompt.svg, ...question.choices.map(({ svg }) => svg)];
+    const viewBoxes = svgs.map(parseSvgViewBox);
+    // Same square size on every figure; origins may differ by translation.
+    const size = viewBoxes[0]![2];
+    for (const viewBox of viewBoxes) {
+      expect(viewBox![2]).toBe(size);
+      expect(viewBox![3]).toBe(size);
+    }
+    for (const svg of svgs) expect(parseSvgDisplayScale(svg)).toBe(1);
+    expect(question.metadata.sharedViewBoxSize).toBe(size);
+    expect(
+      validateFormDevelopmentQuestion(question).checks
+        .find(({ id }) => id === "shared-display-scale")?.passed,
+    ).toBe(true);
+  });
+
+  it("rejects a renormalized choice rendering (scale tampering)", () => {
+    const question = generateFormDevelopmentQuestion("form-scale-tamper", 2);
+    const firstChoice = question.choices[0]!;
+    const viewBox = parseSvgViewBox(firstChoice.svg)!;
+    // Simulate the old per-figure normalization: shrink one choice's viewBox
+    // so the solid renders larger than the net at the same CSS size.
+    const shrunk = `viewBox="${viewBox[0]} ${viewBox[1]} ${viewBox[2] / 2} ${viewBox[3] / 2}"`;
+    const tampered = {
+      ...question,
+      choices: [
+        { ...firstChoice, svg: firstChoice.svg.replace(/viewBox="[^"]+"/u, shrunk) },
+        ...question.choices.slice(1),
+      ],
+    };
+    const validation = validateFormDevelopmentQuestion(tampered);
+    expect(validation.passed).toBe(false);
+    expect(validation.checks.find(({ id }) => id === "shared-display-scale")?.passed).toBe(false);
+  });
 });

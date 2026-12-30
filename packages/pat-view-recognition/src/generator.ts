@@ -18,7 +18,7 @@ import {
 } from "@manipat/geometry";
 import { TFE_ADVANCED_TEMPLATES, TFE_TEMPLATES } from "@manipat/object-generator";
 import { generateTfeDistractors } from "./distractors.js";
-import { renderTfeView, sharedTfeViewBox } from "./render.js";
+import { TFE_DISPLAY_SCALE, renderTfeView, sharedTfeViewBox } from "./render.js";
 import type {
   TfeChoice,
   TfeDiagram,
@@ -100,21 +100,27 @@ export class TfeGenerator {
       { view: correct },
       ...distractors,
     ]);
-    const choiceViewBox = sharedTfeViewBox(rawChoices.map(({ view }) => view));
+    const givenNames = VIEW_NAMES.filter((name) => name !== missingView);
+    // One shared viewBox for given views and choices together: a single
+    // model-unit-to-display scale for the whole question, so dimensional
+    // correspondence (and dimension-change distractors) can be judged
+    // against the given views (audit P0-4).
+    const viewBox = sharedTfeViewBox([
+      ...givenNames.map((name) => views[name]),
+      ...rawChoices.map(({ view }) => view),
+    ]);
     const choices: TfeChoice[] = rawChoices.map((choice, index) => {
       const common = {
         name: missingView,
         view: choice.view,
-        svg: renderTfeView(choice.view, choiceViewBox, `Choice ${String.fromCharCode(65 + index)}`),
+        svg: renderTfeView(choice.view, viewBox, `Choice ${String.fromCharCode(65 + index)}`),
       };
       return "mutation" in choice ? { ...common, mutation: choice.mutation } : common;
     });
-    const givenNames = VIEW_NAMES.filter((name) => name !== missingView);
-    const givenViewBox = sharedTfeViewBox(givenNames.map((name) => views[name]));
     const givenViews: TfeDiagram[] = givenNames.map((name) => ({
       name,
       view: views[name],
-      svg: renderTfeView(views[name], givenViewBox, `${name} view`),
+      svg: renderTfeView(views[name], viewBox, `${name} view`),
     }));
     const correctChoiceIndex = choices.findIndex(({ view }) => view.fingerprint === correct.fingerprint);
     const recipeFingerprint = fingerprint64(
@@ -181,6 +187,10 @@ export class TfeGenerator {
         totalProjectionInformation: totalInformation,
         projectionSubdivisions: TFE_SUBDIVISIONS,
         distractorModel: "missing-view-semantic-v3",
+        // Shared display-scale contract: identical viewBox on given views
+        // and choices, 1 SVG unit = 1 model unit (see render.ts).
+        displayScale: TFE_DISPLAY_SCALE,
+        sharedViewBox: viewBox,
       },
     };
     const validation = validateTfeQuestion(base);

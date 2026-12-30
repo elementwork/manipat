@@ -1,5 +1,14 @@
+import { embedCanonicalExamData, stripExamHtmlAnswers } from "./exam-html.js";
 import type { AnyPatQuestion } from "./types.js";
 
+/**
+ * - `"none"`: student-facing exam; answers are stripped from the file
+ *   itself (embedded data, seed, SVG `data-*` attributes), not merely
+ *   omitted from the printed pages.
+ * - `"key"` / `"full"`: answer key (plus explanations for `"full"`) is
+ *   appended and the full canonical questions are embedded, so the file
+ *   remains validatable/inspectable.
+ */
 export type ExamSolutionMode = "none" | "key" | "full";
 
 const escapeHtml = (value: string): string => value
@@ -185,19 +194,25 @@ const solutionStyles = `<style id="manipat-solution-styles">
 .solution-key-page,.solution-page{page-break-before:always}.solution-key-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px 18px;padding:24px 18px}.solution-key-item{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #d7d7d7;padding:5px 2px;font:14px Arial,Helvetica,sans-serif}.solution-key-item span{color:#555}.solution-stack{display:grid;grid-template-rows:1fr 1fr;gap:12px;min-height:9in;padding:8px 0}.solution-card{border:1px solid #cfcfcf;border-radius:6px;padding:12px 14px;break-inside:avoid;overflow:hidden}.solution-card header{display:flex;justify-content:space-between;align-items:baseline;gap:16px;border-bottom:1px solid #e1e1e1;padding-bottom:7px;margin-bottom:8px;font:14px Arial,Helvetica,sans-serif}.solution-card header span{font-weight:700}.solution-card header strong{font-size:15px}.solution-choice-art{display:flex;justify-content:center;align-items:center;min-height:95px;max-height:165px;margin:4px auto 8px}.solution-choice-art svg{display:block;max-width:260px;max-height:160px;width:auto;height:auto}.solution-explanation{font:12.5px/1.4 Arial,Helvetica,sans-serif;color:#222}.solution-explanation p{margin:5px 0 7px}.solution-explanation h4{margin:8px 0 3px;font-size:12.5px}.solution-explanation ul{margin:3px 0 5px 18px;padding:0}.solution-explanation li{margin:2px 0}@media screen{.solution-key-page,.solution-page{background:#fff}}@media print{.solution-card{box-shadow:none}}
 </style>`;
 
+/**
+ * Applies a solution mode to a rendered exam. `"none"` strips every
+ * answer-recoverable field from the file (see `stripExamHtmlAnswers`) —
+ * it is not a no-op. `"key"`/`"full"` append the answer appendix and
+ * (re-)embed the canonical questions so the result can be validated.
+ */
 export const augmentExamHtmlWithSolutions = (
   html: string,
   questions: readonly AnyPatQuestion[],
   mode: ExamSolutionMode,
 ): string => {
-  if (mode === "none") return html;
+  if (mode === "none") return stripExamHtmlAnswers(html, questions);
   const mainClose = "</main>";
   const headClose = "</head>";
   if (!html.includes(mainClose) || !html.includes(headClose)) {
     throw new Error("Exam HTML is missing the expected head/main markers for solution augmentation");
   }
   const appendix = `${answerKey(questions)}${mode === "full" ? fullSolutions(questions) : ""}`;
-  return html
+  return embedCanonicalExamData(html, questions)
     .replace(headClose, `${solutionStyles}${headClose}`)
     .replace(mainClose, `${appendix}${mainClose}`);
 };

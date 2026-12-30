@@ -41,10 +41,14 @@ const createCamera = (
   return camera;
 };
 
-/** Canonical FRONT_FRAME: camera at +Y looking along -Y. */
+/**
+ * Canonical FRONT_FRAME: camera on the front (-Y) side looking along +Y,
+ * up = +Z, so screen-right is +X, matching the SVG front view. (Before
+ * 2026-12-30 this camera sat at +Y, mirroring the printed front view.)
+ */
 export const createFrontCamera = (
   options?: OrthographicCameraOptions,
-): OrthographicCamera => createCamera([0, 1, 0], [0, 0, 1], options);
+): OrthographicCamera => createCamera([0, -1, 0], [0, 0, 1], options);
 
 /** Canonical TOP_FRAME: camera at +Z looking along -Z. */
 export const createTopCamera = (

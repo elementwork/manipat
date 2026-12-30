@@ -2,6 +2,8 @@ import { canonicalStringify, type JsonValue } from "@manipat/core";
 import { describe, expect, it } from "vitest";
 import {
   createTfeGenerator,
+  parseSvgDisplayScale,
+  parseSvgViewBox,
   validateTfeQuestion,
 } from "../src/index.js";
 
@@ -56,4 +58,42 @@ describe("TfeGenerator", () => {
     expect(mutationKinds).toContain("dimension-change");
     expect(mutationKinds).toContain("visibility-flip");
   }, 180_000);
+
+  it("shares one display scale between given views and choices", async () => {
+    const generator = await createTfeGenerator();
+    const question = generator.generate("tfe-scale-check", 3);
+    const svgs = [
+      ...question.prompt.givenViews.map(({ svg }) => svg),
+      ...question.choices.map(({ svg }) => svg),
+    ];
+    const viewBoxes = svgs.map(parseSvgViewBox);
+    for (const viewBox of viewBoxes) expect(viewBox).toEqual(viewBoxes[0]);
+    for (const svg of svgs) expect(parseSvgDisplayScale(svg)).toBe(1);
+    expect(question.metadata.sharedViewBox).toEqual(viewBoxes[0]);
+    expect(
+      validateTfeQuestion(question).checks
+        .find(({ id }) => id === "shared-display-scale")?.passed,
+    ).toBe(true);
+  });
+
+  it("rejects a renormalized given view (scale tampering)", async () => {
+    const generator = await createTfeGenerator();
+    const question = generator.generate("tfe-scale-tamper", 2);
+    const firstGiven = question.prompt.givenViews[0]!;
+    const viewBox = parseSvgViewBox(firstGiven.svg)!;
+    const shrunk = `viewBox="${viewBox[0] / 2} ${viewBox[1] / 2} ${viewBox[2] / 2} ${viewBox[3] / 2}"`;
+    const tampered = {
+      ...question,
+      prompt: {
+        ...question.prompt,
+        givenViews: [
+          { ...firstGiven, svg: firstGiven.svg.replace(/viewBox="[^"]+"/u, shrunk) },
+          ...question.prompt.givenViews.slice(1),
+        ],
+      },
+    };
+    const validation = validateTfeQuestion(tampered);
+    expect(validation.passed).toBe(false);
+    expect(validation.checks.find(({ id }) => id === "shared-display-scale")?.passed).toBe(false);
+  });
 });

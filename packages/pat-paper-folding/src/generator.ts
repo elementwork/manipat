@@ -13,7 +13,7 @@ import {
   signedDistanceFromFold,
   unfoldPunches,
 } from "./fold.js";
-import { renderFoldStep, renderHolePattern } from "./render.js";
+import { paperPanelCount, renderFoldStep, renderHolePattern } from "./render.js";
 import type {
   FoldInstruction,
   FoldState,
@@ -247,16 +247,21 @@ export const generatePaperFoldingQuestion = (
     type: "paper-folding",
     seed,
     templateId: `state-valid-${folds.map(({ id }) => id).join("-")}`,
-    templateVersion: 2,
+    templateVersion: 3,
     prompt: {
       folds,
       punches,
-      stepSvgs: Array.from({ length: folds.length + 1 }, (_, step) => renderFoldStep(folds, punches, step)),
+      // Original sheet + one panel per fold + punch panel (folds + 2).
+      stepSvgs: Array.from(
+        { length: paperPanelCount(folds) },
+        (_, step) => renderFoldStep(folds, punches, step),
+      ),
     },
     choices,
     correctChoiceIndex,
     explanation: {
       type: "paper-folding",
+      panelCount: paperPanelCount(folds),
       unfoldOrder: [...folds].reverse().map(({ id }) => id),
       punchLayers: Object.fromEntries(punched.punches.map(({ id, sourceLayerIds }) => [id, sourceLayerIds])),
       finalHoles: correctHoles,
@@ -269,7 +274,12 @@ export const generatePaperFoldingQuestion = (
     },
     validation: { passed: false, checks: [] },
     fingerprints: { pattern: correctFingerprint, question: questionFingerprint },
-    metadata: { gridSize: 4, layerCount: 16, foldModel: "state-valid-v2" },
+    metadata: {
+      gridSize: 4,
+      layerCount: 16,
+      foldModel: "state-valid-v2",
+      panelCount: paperPanelCount(folds),
+    },
   };
   const validation = validatePaperFoldingQuestion(base);
   if (!validation.passed) throw new Error(`Paper folding validation failed: ${validation.checks.filter(({ passed }) => !passed).map(({ id }) => id).join(", ")}`);

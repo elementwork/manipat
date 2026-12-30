@@ -65,6 +65,8 @@ describe("unified question engine and storage", () => {
     expect(detector.accept(different)).toBe(true);
   });
 
+  // Default dataMode is canonical (validate/inspect/study path); the
+  // student-facing stripped form is covered in solutions.test.ts.
   it("renders a self-contained exam that preserves canonical questions", async () => {
     const engine = await createPatEngine();
     const questions = await Promise.all(PAT_CATEGORIES.map((type) => engine.generate({

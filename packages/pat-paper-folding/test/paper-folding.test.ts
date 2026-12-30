@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   buildPaperVisualFoldTransitions,
   generatePaperFoldingQuestion,
+  paperPanelCount,
   reflectPoint,
   renderFoldStep,
   validatePaperFoldingQuestion,
+  type PaperFoldingQuestion,
 } from "../src/index.js";
 
 describe("paper folding", () => {
@@ -21,20 +23,37 @@ describe("paper folding", () => {
     }
   });
 
-  it("renders golden-style layered fold panels over the original dashed square", () => {
+  it("renders the original sheet first, then layered fold panels over the dashed square", () => {
     const quarterFold = {
       id: "quarter-right-in",
       line: { point: [3, 0] as const, unitDirection: [0, 1] as const },
       movingSide: -1 as const,
     };
-    const svg = renderFoldStep([quarterFold], [], 0);
+    // Step 0 is the initial unfolded sheet (previously step 0 was already the
+    // state after fold 1); step 1 is the sheet after the fold.
+    const original = renderFoldStep([quarterFold], [], 0);
+    expect(original).toContain('data-panel-kind="original"');
+    expect(original).toContain('data-completed-fold-count="0"');
+    expect(original).toContain('data-original-position="true"');
+    expect(original).toContain("stroke-dasharray");
+    expect(original.match(/data-paper-panel=/gu)).toHaveLength(1);
+    expect(original).not.toContain("<circle");
 
-    expect(svg).toContain('data-original-position="true"');
-    expect(svg).toContain("stroke-dasharray");
-    expect(svg.match(/data-paper-panel=/gu)).toHaveLength(2);
-    expect(svg).not.toContain("data-folded-away");
-    expect(svg).not.toContain("data-fold-id");
-    expect(svg).not.toContain("<line");
+    const folded = renderFoldStep([quarterFold], [], 1);
+    expect(folded).toContain('data-panel-kind="fold"');
+    expect(folded).toContain('data-completed-fold-count="1"');
+    expect(folded).toContain('data-original-position="true"');
+    expect(folded).toContain("stroke-dasharray");
+    expect(folded.match(/data-paper-panel=/gu)).toHaveLength(2);
+    expect(folded).not.toContain("data-folded-away");
+    expect(folded).not.toContain("data-fold-id");
+    expect(folded).not.toContain("<line");
+
+    const punch = renderFoldStep([quarterFold], [[2.5, 0.5]], 2);
+    expect(punch).toContain('data-panel-kind="punch"');
+    expect(punch).toContain('data-completed-fold-count="1"');
+    expect(punch).toContain("<circle");
+    expect(paperPanelCount([quarterFold])).toBe(3);
   });
 
   it("exposes canonical visual panel transitions for hinge animation", () => {
@@ -59,9 +78,22 @@ describe("paper folding", () => {
     expect(transitions.flatMap(({ movingPolygons }) => movingPolygons).every((polygon) => polygon.length >= 3)).toBe(true);
   });
 
-  it("keeps the original dashed reference in every fold and punch frame", () => {
+  it("keeps the original dashed reference in every panel, starting unfolded", () => {
     const question = generatePaperFoldingQuestion("fold-render-regression", 4);
-    expect(question.prompt.stepSvgs).toHaveLength(question.prompt.folds.length + 1);
+    // Original sheet + one panel per fold + punch panel.
+    expect(question.prompt.stepSvgs).toHaveLength(question.prompt.folds.length + 2);
+    expect(question.prompt.stepSvgs).toHaveLength(paperPanelCount(question.prompt.folds));
+    expect(question.explanation.panelCount).toBe(question.prompt.folds.length + 2);
+    expect(question.prompt.stepSvgs[0]).toContain('data-panel-kind="original"');
+    expect(question.prompt.stepSvgs[0]).toContain('data-completed-fold-count="0"');
+    expect(question.prompt.stepSvgs[0]).not.toContain("<circle");
+    question.prompt.folds.forEach((_, index) => {
+      expect(question.prompt.stepSvgs[index + 1]).toContain('data-panel-kind="fold"');
+      expect(question.prompt.stepSvgs[index + 1])
+        .toContain(`data-completed-fold-count="${index + 1}"`);
+      expect(question.prompt.stepSvgs[index + 1]).not.toContain("<circle");
+    });
+    expect(question.prompt.stepSvgs.at(-1)).toContain('data-panel-kind="punch"');
     expect(question.choices.every(({ svg }) => svg.includes('viewBox="-0.2 -0.2 4.4 4.4"'))).toBe(true);
     expect(question.prompt.stepSvgs.every((svg) => svg.includes('viewBox="-0.2 -0.2 4.4 4.4"'))).toBe(true);
     expect(question.prompt.stepSvgs.every((svg) => svg.includes('data-original-position="true"'))).toBe(true);
@@ -77,10 +109,31 @@ describe("paper folding", () => {
     expect(finalStep).toContain('data-original-position="true"');
   });
 
+  it("rejects a prompt missing the initial unfolded panel", () => {
+    const question = generatePaperFoldingQuestion("fold-panel-negative", 3);
+    // The pre-fix prompt: folds + 1 panels starting after fold 1.
+    const truncated: PaperFoldingQuestion = {
+      ...question,
+      prompt: { ...question.prompt, stepSvgs: question.prompt.stepSvgs.slice(1) },
+    };
+    const validation = validatePaperFoldingQuestion(truncated);
+    expect(validation.passed).toBe(false);
+    expect(validation.checks.find(({ id }) => id === "panel-count")?.passed).toBe(false);
+    expect(validation.checks.find(({ id }) => id === "panel-sequence")?.passed).toBe(false);
+
+    const wrongExplanation: PaperFoldingQuestion = {
+      ...question,
+      explanation: { ...question.explanation, panelCount: question.prompt.folds.length + 1 },
+    };
+    expect(validatePaperFoldingQuestion(wrongExplanation).passed).toBe(false);
+  });
+
   it("generates 2,000 deterministic, uniquely solvable questions", () => {
     for (let index = 0; index < 2_000; index += 1) {
       const band = ((index % 5) + 1) as 1 | 2 | 3 | 4 | 5;
       const question = generatePaperFoldingQuestion(`fold-${index}`, band);
+      expect(question.prompt.stepSvgs).toHaveLength(question.prompt.folds.length + 2);
+      expect(validatePaperFoldingQuestion(question).passed).toBe(true);
       expect(validatePaperFoldingQuestion(question).matchingChoiceIndices).toEqual([question.correctChoiceIndex]);
       if (index === 0) {
         expect(canonicalStringify(question as unknown as JsonValue)).toBe(

@@ -1,5 +1,12 @@
-import type { ValidationCheck, Vec3 } from "@manipat/core";
+import type { ValidationCheck, Vec2, Vec3 } from "@manipat/core";
 import { verifyNet } from "./nets.js";
+import {
+  FORM_DISPLAY_SCALE,
+  foldedChoiceDisplayPoints,
+  netDisplayPoints,
+  parseSvgDisplayScale,
+  parseSvgViewBox,
+} from "./render.js";
 import { solveFormDevelopmentQuestion } from "./solver.js";
 import type {
   FormDevelopmentQuestion,
@@ -32,6 +39,70 @@ const usesDimensionalGeometry = (question: FormDevelopmentQuestion): boolean =>
   question.metadata.choiceModel === "dimensional-geometry-v2"
   || question.metadata.choiceModel === "dimensional-geometry-v3";
 
+/** Extent of all polygon points serialized in an SVG, in SVG user units. */
+const svgPolygonExtent = (svg: string): { width: number; height: number } | null => {
+  const points: Vec2[] = [];
+  for (const match of svg.matchAll(/points="([^"]+)"/gu)) {
+    for (const pair of (match[1] ?? "").trim().split(/\s+/u)) {
+      const [x, y] = pair.split(",").map(Number);
+      if (x !== undefined && y !== undefined && Number.isFinite(x) && Number.isFinite(y)) {
+        points.push([x, y]);
+      }
+    }
+  }
+  if (points.length === 0) return null;
+  return {
+    width: Math.max(...points.map(([x]) => x)) - Math.min(...points.map(([x]) => x)),
+    height: Math.max(...points.map(([, y]) => y)) - Math.min(...points.map(([, y]) => y)),
+  };
+};
+
+const pointsExtent = (
+  points: readonly Vec2[],
+): { width: number; height: number } => ({
+  width: Math.max(...points.map(([x]) => x)) - Math.min(...points.map(([x]) => x)),
+  height: Math.max(...points.map(([, y]) => y)) - Math.min(...points.map(([, y]) => y)),
+});
+
+const extentMatches = (
+  svg: string,
+  modelPoints: readonly Vec2[],
+): boolean => {
+  const serialized = svgPolygonExtent(svg);
+  if (serialized === null || modelPoints.length === 0) return false;
+  const model = pointsExtent(modelPoints);
+  return Math.abs(serialized.width - model.width) <= 1e-4
+    && Math.abs(serialized.height - model.height) <= 1e-4;
+};
+
+/**
+ * True shared-scale assertion (audit P0-4 / §2.6), verified from the rendered
+ * SVGs: net and choices declare data-display-scale = 1 (model units), all
+ * viewBoxes have the identical size recorded in metadata (origins may differ
+ * by translation), and each figure's serialized polygon extent equals its
+ * model-unit extent — the net's flat extent and each choice's projected
+ * visible-face extent — so a per-figure renormalization fails here.
+ */
+const hasSharedDisplayScale = (question: FormDevelopmentQuestion): boolean => {
+  const svgs = [question.prompt.svg, ...question.choices.map(({ svg }) => svg)];
+  const viewBoxes = svgs.map(parseSvgViewBox);
+  const first = viewBoxes[0];
+  if (first === undefined || first === null) return false;
+  const size = first[2];
+  if (size <= 0 || first[3] !== size) return false;
+  if (!viewBoxes.every((viewBox) =>
+    viewBox !== null && viewBox[2] === size && viewBox[3] === size)) return false;
+  if (!svgs.every((svg) => parseSvgDisplayScale(svg) === FORM_DISPLAY_SCALE)) return false;
+  if (question.metadata.displayScale !== FORM_DISPLAY_SCALE) return false;
+  if (question.metadata.sharedViewBoxSize !== size) return false;
+  if (!extentMatches(question.prompt.svg, netDisplayPoints(question.prompt.net))) return false;
+  return question.choices.every((choice) =>
+    extentMatches(
+      choice.svg,
+      foldedChoiceDisplayPoints(question.prompt.polyhedron, choice),
+    ));
+};
+
 export const validateFormDevelopmentQuestion = (
   question: FormDevelopmentQuestion,
 ): FormDevelopmentValidationResult => {
@@ -62,6 +133,7 @@ export const validateFormDevelopmentQuestion = (
     check("exactly-one-answer", matches.length === 1),
     check("correct-index", matches[0] === question.correctChoiceIndex),
     check("renderable", question.prompt.svg.startsWith("<svg") && question.choices.every(({ svg }) => svg.startsWith("<svg"))),
+    check("shared-display-scale", hasSharedDisplayScale(question)),
   ];
   return { passed: checks.every(({ passed }) => passed), checks, matchingChoiceIndices: matches };
 };
