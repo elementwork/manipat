@@ -5,6 +5,12 @@ import {
   type Vec2,
   type Vec3,
 } from "@manipat/core";
+import {
+  FORM_DIFFICULTY_SPECS,
+  FORM_FAMILY_COMPLEXITY,
+  measureDeformationPct,
+  type FormDifficultyComponents,
+} from "./difficulty.js";
 import { facesArePlanar } from "./patterns.js";
 import { verifyNet } from "./nets.js";
 import {
@@ -147,8 +153,19 @@ export const validateFormDevelopmentQuestion = (
       patterns: choice.patterns,
     } as unknown as JsonValue);
   };
+  // Batch-5 deformation distractors are deliberately subtle (5-8% at
+  // band 5, a separation ratio of 0.025-0.04), so the meaningful-
+  // difference threshold follows the band's smallest deformation
+  // instead of the legacy fixed 0.04.
+  const difficultyComponents = question.metadata.difficultyComponents as
+    FormDifficultyComponents | undefined;
+  const minSeparation = difficultyComponents === undefined
+    ? 0.04
+    : FORM_DIFFICULTY_SPECS[question.difficulty.band].deformationBandPct[0]
+      / 200 * 0.85;
   const meaningfullyDifferent = (first: number, second: number): boolean =>
-    geometrySeparation(choiceVertices[first]!, choiceVertices[second]!) >= 0.04
+    geometrySeparation(choiceVertices[first]!, choiceVertices[second]!)
+      >= minSeparation
     || presentedKey(first) !== presentedKey(second);
   let pairwiseSeparated = true;
   if (geometricModel) {
@@ -183,8 +200,54 @@ export const validateFormDevelopmentQuestion = (
     && typeof question.metadata.solidFamily === "string"
     && typeof question.metadata.netLayoutSignature === "string"
   );
+  // Batch-5 difficulty contract, re-derived from the question: recorded
+  // components must match the choices, every deformation distractor's
+  // measured percentage must sit inside the band, the distractor kinds
+  // must form one of the band's ladder plans, and patterned-face count /
+  // solid family must be allowed at the band. Legacy questions without
+  // difficultyComponents skip this check.
+  const difficultyComponentsConsistent = ((): boolean => {
+    if (difficultyComponents === undefined) return true;
+    const band = question.difficulty.band;
+    const spec = FORM_DIFFICULTY_SPECS[band];
+    const measuredPcts = question.choices
+      .flatMap((choice, index) => index === correctIndex
+        ? []
+        : [measureDeformationPct(sourceVertices, choice.vertices ?? sourceVertices)])
+      .filter((pct) => pct > 0.5)
+      .sort((a, b) => a - b);
+    const deformationCount = difficultyComponents.distractorKinds
+      .filter((kind) => kind === "geometry-deformation").length;
+    const sortedKinds = [...difficultyComponents.distractorKinds].sort();
+    return JSON.stringify(difficultyComponents.deformationBandPct)
+        === JSON.stringify(spec.deformationBandPct)
+      && measuredPcts.length === deformationCount
+      && measuredPcts.every((pct) => pct >= spec.deformationBandPct[0] - 1e-6
+        && pct <= spec.deformationBandPct[1] + 1e-6)
+      && difficultyComponents.deformationPcts.length === measuredPcts.length
+      && difficultyComponents.deformationPcts.every((pct, index) =>
+        Math.abs(pct - measuredPcts[index]!) <= 0.01)
+      && spec.distractorPlans.some((plan) =>
+        JSON.stringify([...plan.kinds].sort()) === JSON.stringify(sortedKinds))
+      && JSON.stringify(difficultyComponents.distractorKinds)
+        === JSON.stringify(question.metadata.distractorKinds)
+      && difficultyComponents.patternedFaces === netPatternedFaceIds.length
+      && difficultyComponents.patternedFaces >= spec.patternedFaceRange[0]
+      && difficultyComponents.patternedFaces <= spec.patternedFaceRange[1]
+      && difficultyComponents.solidFamily === question.metadata.solidFamily
+      && spec.solidFamilies.includes(difficultyComponents.solidFamily)
+      && difficultyComponents.familyComplexity
+        === FORM_FAMILY_COMPLEXITY[difficultyComponents.solidFamily]
+      && JSON.stringify(difficultyComponents.viewQuarterTurns)
+        === JSON.stringify(question.choices.map(
+          ({ viewQuarterTurns }) => viewQuarterTurns ?? 0,
+        ))
+      && difficultyComponents.correctViewQuarterTurn
+        === (correctChoice?.viewQuarterTurns ?? 0);
+  })();
   const checks = [
     check("valid-net", net.valid),
+    check("difficulty-components", difficultyComponentsConsistent),
     check("four-choices", question.choices.length === 4),
     check("choice-geometry", !geometricModel || question.choices.every(
       ({ vertices }) => vertices !== undefined && vertices.length === sourceVertices.length)),

@@ -1,4 +1,9 @@
 import type { ValidationCheck, Vec2 } from "@manipat/core";
+import {
+  ANGLE_DIFFICULTY_SPECS,
+  angleStratumForMean,
+  armLengthCorrelation,
+} from "./difficulty.js";
 import { angleLayoutIsIsolated, renderAnglePrompt, renderedAngleItems } from "./render.js";
 import {
   isAngleChoiceSetIdentifiable,
@@ -49,8 +54,19 @@ const renderedAngleDegrees = (vertex: Vec2, rayA: Vec2, rayB: Vec2): number => {
   return Math.acos(cosine) * 180 / Math.PI;
 };
 
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const closeTo = (value: unknown, expected: number): boolean =>
+  typeof value === "number" && Math.abs(value - expected) <= 1e-6;
+
+const rangeMatches = (value: unknown, expected: readonly [number, number]): boolean =>
+  Array.isArray(value) && value.length === 2
+  && closeTo(value[0], expected[0]) && closeTo(value[1], expected[1]);
+
 export const validateAngleQuestion = (question: AngleQuestion): AngleValidationResult => {
   const items = question.prompt.items;
+  const spec = ANGLE_DIFFICULTY_SPECS[question.difficulty.band];
   const itemIds = items.map(({ id }) => id);
   const rayLengths = items.flatMap(({ rayLengths }) => rayLengths);
   const positiveRays = rayLengths.every((length) => length > 0)
@@ -70,6 +86,32 @@ export const validateAngleQuestion = (question: AngleQuestion): AngleValidationR
   const distractorDistances = question.choices
     .map(({ order }) => kendallDistance(correctOrder, order))
     .filter((distance) => distance !== 0);
+  // Difficulty-band conformance (difficulty.ts): every adjacent gap
+  // inside the band range, full-circle rotation, ray lengths inside
+  // the layout range, the arm-length correlation at or below the band
+  // cap (never the helpful positive cue at high bands), and a stratum
+  // the band actually samples. The recorded difficultyComponents must
+  // match the spec table and the drawn geometry — a question whose
+  // metadata claims a band its geometry does not meet is invalid,
+  // and downgradedFrom must be null (no silent downgrade exists).
+  const adjacentGaps = measurements.slice(1)
+    .map((angle, index) => angle - (measurements[index] ?? angle));
+  const meanAngle = measurements.length === 0
+    ? 0
+    : measurements.reduce((sum, angle) => sum + angle, 0) / measurements.length;
+  const stratum = angleStratumForMean(meanAngle);
+  const correlation = items.length === 4 ? armLengthCorrelation(items) : 0;
+  const components = question.metadata.difficultyComponents;
+  const componentsConsistent = isRecord(components)
+    && components.band === question.difficulty.band
+    && rangeMatches(components.gapBandDeg, spec.gapBandDeg)
+    && rangeMatches(components.rotationRangeDeg, spec.rotationRangeDeg)
+    && closeTo(components.armLengthCorrelationTarget, spec.armLengthCorrelationTarget)
+    && closeTo(components.armCorrelationCap, spec.armCorrelationCap)
+    && closeTo(components.armLengthCorrelationActual, correlation)
+    && closeTo(components.minimumGapDegrees, minimumGap)
+    && components.angleStratum === stratum
+    && components.downgradedFrom === null;
   const checks = [
     check("four-items", items.length === 4),
     check("four-choices", question.choices.length === 4),
@@ -77,6 +119,19 @@ export const validateAngleQuestion = (question: AngleQuestion): AngleValidationR
     check("choice-permutations", question.choices.every(({ order }) =>
       isPermutationOf(order, itemIds))),
     check("unique-angle-values", minimumGap > 1e-6),
+    check("gap-band", adjacentGaps.length === 3 && adjacentGaps.every(
+      (gap) => gap >= spec.gapBandDeg[0] - 1e-6 && gap <= spec.gapBandDeg[1] + 1e-6,
+    )),
+    check("rotation-range", items.every(({ rotationDegrees }) =>
+      rotationDegrees >= spec.rotationRangeDeg[0]
+      && rotationDegrees < spec.rotationRangeDeg[1])),
+    check("ray-length-range", rayLengths.every((length) =>
+      length >= spec.rayLengthRange[0] - 1e-6
+      && length <= spec.rayLengthRange[1] + 1e-6)),
+    check("arm-correlation-band", items.length === 4
+      && correlation <= spec.armCorrelationCap + 1e-9),
+    check("angle-stratum-allowed", spec.stratumWeights[stratum] > 0),
+    check("difficulty-components-consistent", componentsConsistent),
     check("unique-choices", new Set(serializedChoices).size === 4),
     check("exactly-one-answer", matches.length === 1),
     check("correct-index", matches[0] === question.correctChoiceIndex),

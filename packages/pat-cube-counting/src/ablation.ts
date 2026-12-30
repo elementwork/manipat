@@ -1,4 +1,4 @@
-import { voxelFaceCellKeys, voxelPictureSignature, type VoxelFaceKind } from "./render.js";
+import { voxelFaceCellIds, voxelPictureSignature, type VoxelFaceKind } from "./render.js";
 import type { CubeCoordinate, VoxelStructure } from "./voxel-grid.js";
 
 /**
@@ -117,17 +117,17 @@ const isValidFigure = (structure: VoxelStructure): boolean =>
  * structure; the figure already fails other validator checks then.)
  */
 
-type CellKeyCache = Map<string, readonly [string, string]>;
+type CellKeyCache = Map<string, readonly [number, number]>;
 
 const cellKeysOf = (
   cache: CellKeyCache,
   cube: CubeCoordinate,
   kind: VoxelFaceKind,
-): readonly [string, string] => {
+): readonly [number, number] => {
   const key = `${cube.x},${cube.y},${cube.z},${kind}`;
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
-  const cellKeys = voxelFaceCellKeys(cube, kind);
+  const cellKeys = voxelFaceCellIds(cube, kind);
   cache.set(key, cellKeys);
   return cellKeys;
 };
@@ -145,8 +145,8 @@ const contributions = (
   structure: VoxelStructure,
   cubes: readonly CubeCoordinate[],
   cache: CellKeyCache,
-): { readonly coverage: ReadonlyMap<string, number>; readonly paintedCounts: readonly number[] } => {
-  const coverage = new Map<string, number>();
+): { readonly coverage: ReadonlyMap<number, number>; readonly paintedCounts: readonly number[] } => {
+  const coverage = new Map<number, number>();
   const paintedCounts = [0, 0, 0, 0, 0, 0];
   const addFace = (cube: CubeCoordinate, kind: VoxelFaceKind): void => {
     for (const key of cellKeysOf(cache, cube, kind)) {
@@ -168,7 +168,7 @@ interface AblationContext {
   readonly structure: VoxelStructure;
   readonly cubes: readonly CubeCoordinate[];
   readonly bounds: Bounds;
-  readonly baseCoverage: ReadonlyMap<string, number>;
+  readonly baseCoverage: ReadonlyMap<number, number>;
   readonly cache: CellKeyCache;
   readonly baseValid: boolean;
   basePicture: string | undefined;

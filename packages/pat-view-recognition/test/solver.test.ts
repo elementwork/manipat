@@ -16,10 +16,34 @@ import {
  * the solver/validator to catch it from presented geometry alone.
  */
 describe("independent TFE solver", () => {
+  let cachedQuestion: Promise<TfeQuestion> | undefined;
   const loadQuestion = async (): Promise<TfeQuestion> => {
+    cachedQuestion ??= searchQuestion();
+    return cachedQuestion;
+  };
+  const searchQuestion = async (): Promise<TfeQuestion> => {
     const generator = await createTfeGenerator();
-    // Asymmetric orthogonal object, missing front view.
-    return generator.generate("tfe-scale-check", 3);
+    // Asymmetric orthogonal object, missing front view, with hidden
+    // lines: the tamper cases below need a drawing the exact
+    // orthogonal-solid check can decide. Search seeds deterministically
+    // (batch-5 pools changed which object a given seed produces).
+    for (let index = 0; index < 80; index += 1) {
+      let question;
+      try {
+        question = generator.generate(`tfe-solver-oracle-${index}`, 1);
+      } catch {
+        continue;
+      }
+      if (question.prompt.missingView !== "front") continue;
+      const correct = question.choices[question.correctChoiceIndex]!.view;
+      if (correct.hidden.length === 0) continue;
+      const hasDiagonal = [correct, ...question.prompt.givenViews.map(({ view }) => view)]
+        .some((view) => [...view.visible, ...view.hidden].some((segment) =>
+          Math.abs(segment.a[0] - segment.b[0]) > 1e-9
+          && Math.abs(segment.a[1] - segment.b[1]) > 1e-9));
+      if (!hasDiagonal) return question;
+    }
+    throw new Error("no orthogonal front-missing question found");
   };
 
   const presented = (question: TfeQuestion) => ({
@@ -68,7 +92,7 @@ describe("independent TFE solver", () => {
         expect(analysis.inconsistencies.length).toBeGreaterThan(0);
       }
     });
-  });
+  }, 60_000);
 
   it("does not depend on stored answer fields", async () => {
     const question = await loadQuestion();

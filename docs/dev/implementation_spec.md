@@ -1354,16 +1354,22 @@ Avoid:
 
 Use minimum pairwise angular difference.
 
-Initial bands:
+Bands (batch 5, aligned to the Research Reference: real adjacent gaps are
+commonly ~3–5°, 2° is already harder-than-real hard mode; do not compress
+gaps further — difficulty comes from arm-length anti-correlation, full-circle
+rotation and angle-stratum layering instead):
 
 ```text
-easy:   >= 4°
-medium: 2–4°
-hard:   0.75–2°
-expert: < 0.75°
+band 1: 8–12°
+band 2: 5.5–8°
+band 3: 4–5.5°
+band 4: 3–4.35°
+band 5: 2.5–3.5°
 ```
 
-These are initial engineering bands and must later be calibrated against actual student response data.
+Every adjacent gap must land in band; the validator checks `gap-band`,
+arm-correlation band, rotation range and stratum allowance, and
+`metadata.difficultyComponents` records the actuals.
 
 ---
 
@@ -1863,6 +1869,42 @@ Initial component sets:
 - distractor topology similarity.
 
 Later calibrate weights using response-time and correctness telemetry.
+
+### Batch 5 difficulty semantics (implemented)
+
+Difficulty enters template parameters and distractor generation, not only
+template-pool selection. Each category owns a spec table
+(`packages/pat-*/src/difficulty.ts`) shared by generator and validator;
+`metadata.difficultyComponents` records the band targets and measured
+actuals, and the validator recomputes actuals from the question and checks
+band consistency. There is no silent fallback: construction guarantees the
+band or bounded rejection sampling throws; any recorded fallback/distractor
+substitution is explicit in components and batch stats
+(`difficultyFallbacks`, transitions). D4 and D5 differ measurably in every
+category (e.g. Angle gap median and arm correlation, Paper distractor
+distance median, Form deformation %, Aperture distractor similarity, TFE
+perturbation % and cylinder rate, Cube count/hidden-essential means).
+
+Per-category knobs: Aperture single-parameter perturbation % and silhouette
+IoU similarity band tighten with band (near-miss selection, no maximin
+"least similar"); TFE distractor logical-line difference ∈ {−1,0,1} with a
+no-majority-value rule (width/height/line-count never appear exactly 3 times
+among 4 choices, so dimension distractors cannot be cracked by majority
+size); Paper distractor hole-set distance bands (d5 centred on distance 2
+with real distance-1 distractors) from folding-semantic error mutations;
+Form deformation % descends to 5–8% at d5 with a distractor-kind ladder and
+randomised (not always 0/1/2/3) view orientations; Angle gap bands per
+§18.4 with arm-length anti-correlation, full-circle rotation and stratum
+layering; Cube scale rises with band toward a hard cap of 32 cubes
+(owner decision 2026-12-30; validator asserts cubeCount <= 32, d5 median
+~24) with difficulty primarily in structure (hidden-essential, floating,
+depth), compact-block entry questions at d1.
+
+Batch generation balances answer letters within each consecutive 15-question
+block per category (4-choice: 4/4/4/3; 5-choice: 3 each) by quota-feasible
+rejection sampling — options are never reordered, preserving seed
+regeneration — and plans difficulty sequences with near-uniform range quotas
+and seed-shuffled order (range and mix), reported in generation stats.
 
 ---
 

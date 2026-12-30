@@ -1070,6 +1070,21 @@ Examples:
 
 Weighted mixes should be converted to exact integer quotas.
 
+Batch 5: difficulty enters template parameters and distractor similarity
+bands in every category (`packages/pat-*/src/difficulty.ts` spec tables,
+`metadata.difficultyComponents` actuals, validator band-consistency checks,
+no silent fallback — bounded rejection or explicit recorded substitution).
+Angle gaps follow the Research Reference (d5 2.5–3.5°, never compress
+further; arm-length anti-correlation + full-circle rotation + stratum
+layering carry the difficulty). Cube scale rises toward a hard cap of 32 cubes (owner decision 2026-12-30,
+validator-asserted) with structural difficulty primary. Paper d5 distractor distance centres on 2 with real
+distance-1 options; Form deformation descends to 5–8% at d5; Aperture
+near-miss similarity bands replace maximin selection; TFE distractors match
+logical-line counts with a no-majority-value rule. Batch answer letters are
+balanced per 15-question block by rejection sampling (never option
+reordering), range quotas are near-uniform, and difficulty sequences are
+seed-shuffled; stats report letters, balance rejections and fallbacks.
+
 ---
 
 # 19. CLI Surface

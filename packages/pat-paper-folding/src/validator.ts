@@ -1,5 +1,10 @@
 import { EPS, type ValidationCheck, type Vec2 } from "@manipat/core";
 import {
+  PAPER_DIFFICULTY_SPECS,
+  paperDistanceBandSatisfied,
+  type PaperDifficultyComponents,
+} from "./difficulty.js";
+import {
   applyFold,
   createInitialFoldState,
   foldKindOf,
@@ -165,6 +170,56 @@ const metadataConsistent = (question: PaperFoldingQuestion): boolean => {
   return true;
 };
 
+
+/**
+ * Batch-5 difficulty contract, re-derived from the question itself: the
+ * recorded components must match the folds/punches/choices, the final
+ * hole count must sit in the band's target range, fold/punch counts must
+ * be allowed at the band, and the distractor distances must satisfy the
+ * band's distance quota. Questions generated before batch 5 carry no
+ * difficultyComponents and keep the legacy diversity rule below.
+ */
+const difficultyComponentsConsistent = (
+  question: PaperFoldingQuestion,
+  solverHoleCount: number,
+  wrongDistances: readonly number[],
+): boolean => {
+  const components = question.metadata.difficultyComponents as
+    PaperDifficultyComponents | undefined;
+  if (components === undefined) return true;
+  const band = question.difficulty.band;
+  const spec = PAPER_DIFFICULTY_SPECS[band];
+  const foldKinds = question.prompt.folds.map(foldKindOf);
+  const halfHoleCount = question.prompt.punches.filter((point) =>
+    classifyPunch(question.prompt.folds, point) === "half-hole").length;
+  const sortedDistances = [...wrongDistances].sort((a, b) => a - b);
+  return components.foldCount === question.prompt.folds.length
+    && JSON.stringify(components.foldKinds) === JSON.stringify(foldKinds)
+    && components.punchCount === question.prompt.punches.length
+    && components.holeCount === solverHoleCount
+    && solverHoleCount >= spec.targetHoleRange[0]
+    && solverHoleCount <= spec.targetHoleRange[1]
+    && JSON.stringify(components.targetHoleRange)
+      === JSON.stringify(spec.targetHoleRange)
+    && components.distractorDistanceBand.min === spec.distractorDistanceBand.min
+    && components.distractorDistanceBand.max === spec.distractorDistanceBand.max
+    && components.distractorDistanceBand.preferredMin
+      === spec.distractorDistanceBand.preferredMin
+    && components.distractorDistanceBand.preferredMax
+      === spec.distractorDistanceBand.preferredMax
+    && JSON.stringify(components.actualDistances)
+      === JSON.stringify(sortedDistances)
+    && paperDistanceBandSatisfied(band, wrongDistances)
+    && spec.foldCountWeights.some(([count]) => count === components.foldCount)
+    && spec.punchCountWeights.some(([count]) => count === components.punchCount)
+    && components.partialFoldCount
+      === foldKinds.filter((kind) => kind === "partial").length
+    && components.peelBackCount
+      === foldKinds.filter((kind) => kind === "peel-back").length
+    && components.halfHoleCount === halfHoleCount
+    && components.distractorMutations.length === 4;
+};
+
 export const validatePaperFoldingQuestion = (
   question: PaperFoldingQuestion,
 ): PaperFoldingValidationResult => {
@@ -216,8 +271,18 @@ export const validatePaperFoldingQuestion = (
     check("effective-folds", foldsEffective(question)),
     check("choice-count", question.choices.length === 5),
     check("unique-choices", new Set(question.choices.map(({ fingerprint }) => fingerprint)).size === 5),
-    check("choice-diversity", wrongDistances.every((distance) => distance >= 1)
-      && wrongDistances.filter((distance) => distance >= 2).length >= 2),
+    // Batch-5 questions are judged by the band distance quota (band 5
+    // deliberately allows one distance-1 near miss); legacy questions
+    // keep the old at-least-two-robust-distractors rule.
+    check("choice-diversity", question.metadata.difficultyComponents !== undefined
+      ? paperDistanceBandSatisfied(question.difficulty.band, wrongDistances)
+      : wrongDistances.every((distance) => distance >= 1)
+        && wrongDistances.filter((distance) => distance >= 2).length >= 2),
+    check("difficulty-components", difficultyComponentsConsistent(
+      question,
+      solverHoles.length,
+      wrongDistances,
+    )),
     check("solver-derivable", solverDerivable),
     check("exactly-one-answer", matches.length === 1),
     check("correct-index", matches[0] === question.correctChoiceIndex),

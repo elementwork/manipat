@@ -11,6 +11,11 @@ import {
   silhouetteFingerprint,
   type CanonicalSection2D,
 } from "@manipat/geometry";
+import {
+  APERTURE_DIFFICULTY_SPECS,
+  type ApertureDifficultyBand,
+  type ApertureDifficultySpec,
+} from "./difficulty.js";
 import { apertureCanContain, silhouetteEquivalent } from "./solver.js";
 import {
   MIN_SILHOUETTE_AREA_RATIO,
@@ -52,6 +57,15 @@ import {
  *
  * Candidates must also clear the silhouette quality floor (types.ts):
  * no near-zero-width slits, no pure rectangles, no slivers or specks.
+ *
+ * Batch 5 (audit §6.1): perturbation magnitude and distractor
+ * similarity are band-controlled (see difficulty.ts). Every candidate
+ * draws its perturbation percentage from the band range, and selection
+ * chooses the admitted set whose median centroid-aligned IoU similarity
+ * to the correct outline lands in the band's similarity band — band 1
+ * distractors are visibly different, band 5 distractors are
+ * single-parameter near misses perturbed by 3-7%. There is no maximin
+ * "least similar" step anywhere.
  */
 
 export interface ApertureDistractor {
@@ -59,6 +73,16 @@ export interface ApertureDistractor {
   readonly fingerprint: string;
   readonly reason: ApertureDistractorReason;
   readonly kind: ApertureDistractorKind;
+  /** Centroid-aligned raster IoU with the correct outline, in [0, 1]. */
+  readonly similarity: number;
+  /**
+   * Drawn perturbation magnitude in percent (band range, difficulty.ts),
+   * or null for a true non-principal silhouette, which perturbs no
+   * parameter.
+   */
+  readonly perturbationPct: number | null;
+  /** True when this is a last-resort overall-size shrink (see below). */
+  readonly fallback: boolean;
 }
 
 export interface NonPrincipalSilhouette {
@@ -72,12 +96,15 @@ export interface ApertureDistractorOptions {
   readonly nonPrincipalSilhouettes?: readonly NonPrincipalSilhouette[];
   /** Seeded randomness for parameter jitter; defaults to a fingerprint seed. */
   readonly random?: RandomSource;
+  /** Difficulty band controlling perturbation/similarity; defaults to 3. */
+  readonly difficulty?: ApertureDifficultyBand;
 }
 
 interface Candidate {
   readonly silhouette: CanonicalSection2D;
   readonly reason: ApertureDistractorReason;
   readonly kind: ApertureDistractorKind;
+  readonly perturbationPct: number | null;
   readonly fallback?: boolean;
 }
 
@@ -295,6 +322,31 @@ export const silhouetteQualityMetrics = (
   };
 };
 
+/**
+ * Outline complexity: cleaned vertex count plus twice the concavity
+ * count, summed over disjoint components (a two-block silhouette is
+ * genuinely more complex than its largest block alone, audit P0-9).
+ * Collinear vertices are cleaned first so the measure is invariant
+ * under presentation rotation (canonicalization may drop collinear
+ * points when an outline is rotated) — generator target selection and
+ * the validator therefore agree on the same number.
+ */
+export const silhouetteComplexity = (silhouette: CanonicalSection2D): number =>
+  silhouette.polygons.reduce((sum, polygon) => {
+    const cleaned = cleanCollinear(polygon, 1e-3);
+    const orientation = signedPolygonArea(cleaned) >= 0 ? 1 : -1;
+    let concavities = 0;
+    for (let index = 0; index < cleaned.length; index += 1) {
+      const previous = cleaned[(index - 1 + cleaned.length) % cleaned.length]!;
+      const point = cleaned[index]!;
+      const next = cleaned[(index + 1) % cleaned.length]!;
+      const cross = (point[0] - previous[0]) * (next[1] - point[1])
+        - (point[1] - previous[1]) * (next[0] - point[0]);
+      if (-orientation * cross > 0) concavities += 1;
+    }
+    return sum + cleaned.length + concavities * 2;
+  }, Math.max(0, silhouette.polygons.length - 1) * 4);
+
 /** Whether a silhouette clears the batch-4 quality floor (see types.ts). */
 export const passesSilhouetteQualityFloor = (
   silhouette: CanonicalSection2D,
@@ -338,10 +390,14 @@ export const contourDistance = (
  * Whether two outlines differ enough for a student to tell them apart at
  * exam scale. Vertex-count difference alone no longer counts (audit §6.1:
  * a near-identical outline with one extra collinear vertex passed).
+ * `minSeparation` is the band's contour-separation floor (difficulty.ts):
+ * band 5 admits 3-7% perturbations, so its floor is lower, but a
+ * sub-floor difference is still rejected as indistinguishable.
  */
 export const meaningfullyDifferent = (
   first: CanonicalSection2D,
   second: CanonicalSection2D,
+  minSeparation = 0.035,
 ): boolean => {
   const firstWidth = first.bounds.max[0] - first.bounds.min[0];
   const firstHeight = first.bounds.max[1] - first.bounds.min[1];
@@ -351,15 +407,153 @@ export const meaningfullyDifferent = (
     / Math.max(firstWidth, secondWidth, EPS.length);
   const heightDifference = Math.abs(secondHeight - firstHeight)
     / Math.max(firstHeight, secondHeight, EPS.length);
-  if (widthDifference >= 0.04 || heightDifference >= 0.04) return true;
+  if (widthDifference >= minSeparation || heightDifference >= minSeparation) return true;
   if (first.polygons.length !== second.polygons.length) {
     const firstArea = silhouetteQualityMetrics(first).area;
     const secondArea = silhouetteQualityMetrics(second).area;
-    if (Math.abs(secondArea - firstArea) / Math.max(firstArea, secondArea, EPS.area) >= 0.04) {
+    if (Math.abs(secondArea - firstArea) / Math.max(firstArea, secondArea, EPS.area)
+      >= minSeparation) {
       return true;
     }
   }
-  return contourDistance(first, second) >= 0.035;
+  return contourDistance(first, second) >= minSeparation;
+};
+
+// ---------------------------------------------------------------------------
+// Similarity (batch 5): centroid-aligned raster IoU
+// ---------------------------------------------------------------------------
+
+/** Area centroid over all components (signed-area weighted). */
+export const silhouetteCentroid = (silhouette: CanonicalSection2D): Vec2 => {
+  let totalArea = 0;
+  let x = 0;
+  let y = 0;
+  for (const polygon of silhouette.polygons) {
+    let crossSum = 0;
+    let cx = 0;
+    let cy = 0;
+    for (let index = 0; index < polygon.length; index += 1) {
+      const [x1, y1] = polygon[index]!;
+      const [x2, y2] = polygon[(index + 1) % polygon.length]!;
+      const cross = x1 * y2 - x2 * y1;
+      crossSum += cross;
+      cx += (x1 + x2) * cross;
+      cy += (y1 + y2) * cross;
+    }
+    if (Math.abs(crossSum) < 1e-12) continue;
+    const area = crossSum / 2;
+    totalArea += area;
+    x += (cx / (6 * area)) * area;
+    y += (cy / (6 * area)) * area;
+  }
+  if (Math.abs(totalArea) < 1e-12) return centerOfSilhouette(silhouette);
+  return [x / totalArea, y / totalArea];
+};
+
+const centerOfSilhouette = (silhouette: CanonicalSection2D): Vec2 => [
+  (silhouette.bounds.min[0] + silhouette.bounds.max[0]) / 2,
+  (silhouette.bounds.min[1] + silhouette.bounds.max[1]) / 2,
+];
+
+export interface SilhouetteSimilarity {
+  /** Intersection over union of the two outlines, centroid-aligned. */
+  readonly iou: number;
+  /** Smaller area over larger area. */
+  readonly areaRatio: number;
+  /** Absolute difference in total vertex count. */
+  readonly vertexCountDiff: number;
+}
+
+const SIMILARITY_GRID = 44;
+
+/**
+ * Scanline raster mask of a silhouette in a square frame of side
+ * `extent` centred on its area centroid. Even-odd fill across all
+ * components, so disjoint blocks and holes rasterize correctly.
+ */
+const rasterMask = (
+  silhouette: CanonicalSection2D,
+  extent: number,
+): Uint8Array => {
+  const mask = new Uint8Array(SIMILARITY_GRID * SIMILARITY_GRID);
+  const [cx, cy] = silhouetteCentroid(silhouette);
+  const cell = extent / SIMILARITY_GRID;
+  const edges: Array<readonly [number, number, number, number]> = [];
+  for (const polygon of silhouette.polygons) {
+    for (let index = 0; index < polygon.length; index += 1) {
+      const a = polygon[index]!;
+      const b = polygon[(index + 1) % polygon.length]!;
+      edges.push([a[0] - cx, a[1] - cy, b[0] - cx, b[1] - cy]);
+    }
+  }
+  for (let row = 0; row < SIMILARITY_GRID; row += 1) {
+    const y = -extent / 2 + (row + 0.5) * cell;
+    const crossings: number[] = [];
+    for (const [x1, y1, x2, y2] of edges) {
+      if ((y1 > y) === (y2 > y)) continue;
+      crossings.push(x1 + ((y - y1) / (y2 - y1)) * (x2 - x1));
+    }
+    crossings.sort((a, b) => a - b);
+    for (let pair = 0; pair + 1 < crossings.length; pair += 2) {
+      const from = Math.max(0, Math.floor((crossings[pair]! + extent / 2) / cell));
+      const to = Math.min(
+        SIMILARITY_GRID - 1,
+        Math.ceil((crossings[pair + 1]! + extent / 2) / cell) - 1,
+      );
+      for (let column = from; column <= to; column += 1) {
+        mask[row * SIMILARITY_GRID + column] = 1;
+      }
+    }
+  }
+  return mask;
+};
+
+/** Bounds diagonal: an upper bound on diameter, cheap enough for framing. */
+const silhouetteDiameter = (silhouette: CanonicalSection2D): number => Math.hypot(
+  silhouette.bounds.max[0] - silhouette.bounds.min[0],
+  silhouette.bounds.max[1] - silhouette.bounds.min[1],
+);
+
+const silhouetteArea = (silhouette: CanonicalSection2D): number =>
+  silhouette.polygons.reduce(
+    (sum, polygon) => sum + Math.abs(signedPolygonArea(polygon)),
+    0,
+  );
+
+/**
+ * Similarity of two outlines as presented to a student who may rotate
+ * the opening mentally: translation is factored out by centroid
+ * alignment, rotation is *not* (callers compare outlines in the same
+ * pre-presentation frame, or un-rotate by the recorded presentation
+ * rotation first — the validator does the latter). Scale is not
+ * factored out: a uniformly shrunk copy scores below 1, as it should,
+ * because size is part of the aperture judgement.
+ */
+export const silhouetteSimilarity = (
+  first: CanonicalSection2D,
+  second: CanonicalSection2D,
+): SilhouetteSimilarity => {
+  const extent = Math.max(silhouetteDiameter(first), silhouetteDiameter(second), EPS.length)
+    * 1.06;
+  const maskA = rasterMask(first, extent);
+  const maskB = rasterMask(second, extent);
+  let intersection = 0;
+  let union = 0;
+  for (let index = 0; index < maskA.length; index += 1) {
+    if (maskA[index] === 1 && maskB[index] === 1) intersection += 1;
+    if (maskA[index] === 1 || maskB[index] === 1) union += 1;
+  }
+  const areaA = silhouetteArea(first);
+  const areaB = silhouetteArea(second);
+  const vertices = (silhouette: CanonicalSection2D): number =>
+    silhouette.polygons.reduce((sum, polygon) => sum + polygon.length, 0);
+  return {
+    iou: union === 0 ? 0 : intersection / union,
+    areaRatio: Math.max(areaA, areaB) <= 0
+      ? 0
+      : Math.min(areaA, areaB) / Math.max(areaA, areaB),
+    vertexCountDiff: Math.abs(vertices(first) - vertices(second)),
+  };
 };
 
 // ---------------------------------------------------------------------------
@@ -603,10 +797,14 @@ const scaleFeatureBand = (
   return withOuterPolygon(silhouette, changed);
 };
 
-const addNotch = (silhouette: CanonicalSection2D, depthFactor: number): CanonicalSection2D => {
+const addNotch = (
+  silhouette: CanonicalSection2D,
+  depthFactor: number,
+  edgeRank = 0,
+): CanonicalSection2D => {
   const polygon = silhouette.polygons[0];
   if (polygon === undefined || polygon.length < 3) return silhouette;
-  const index = longestEdgeIndices(polygon, 1)[0] ?? 0;
+  const index = longestEdgeIndices(polygon, edgeRank + 1)[edgeRank] ?? 0;
   const a = polygon[index]!;
   const b = polygon[(index + 1) % polygon.length]!;
   const midpoint: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -628,17 +826,27 @@ const addNotch = (silhouette: CanonicalSection2D, depthFactor: number): Canonica
 // Candidate construction
 // ---------------------------------------------------------------------------
 
+const clamp = (value: number, minimum: number, maximum: number): number =>
+  Math.min(maximum, Math.max(minimum, value));
+
 const candidate = (
   silhouette: CanonicalSection2D,
   kind: ApertureDistractorKind,
   reason: ApertureDistractorReason,
+  perturbationPct: number | null,
   fallback = false,
 ): Candidate => ({
   silhouette,
   kind,
+  perturbationPct,
   reason: {
     ...reason,
-    details: { ...reason.details, kind },
+    details: {
+      ...reason.details,
+      kind,
+      perturbationPct,
+      ...(fallback ? { fallback: true } : {}),
+    },
   },
   ...(fallback ? { fallback: true } : {}),
 });
@@ -648,6 +856,12 @@ const candidate = (
  * Exported for oracle tests: admission (equivalence/containment/quality
  * floor) is applied by `generateApertureDistractors`, not here, so tests
  * can inspect e.g. why a full-size protrusion-added outline is rejected.
+ *
+ * Batch 5: each candidate draws its perturbation percentage from the
+ * band's range (difficulty.ts) and the geometric effect is scaled from
+ * it per kind — a band-5 single-parameter candidate perturbs one
+ * proportion by 3-7%, a band-1 candidate by 20-30%. The drawn
+ * percentage is recorded on the candidate and in `reason.details`.
  */
 export const semanticDistractorCandidates = (
   correct: CanonicalSection2D,
@@ -656,6 +870,13 @@ export const semanticDistractorCandidates = (
 ): readonly Candidate[] => {
   const random = options.random
     ?? createRandomSource(`aperture-distractors:${silhouetteFingerprint(correct)}`);
+  const spec = APERTURE_DIFFICULTY_SPECS[options.difficulty ?? 3];
+  const [perturbationMin, perturbationMax] = spec.perturbationPctRange;
+  /** Drawn perturbation as a fraction, with the recorded percentage. */
+  const drawPerturbation = (): { fraction: number; pct: number } => {
+    const pct = random.float(perturbationMin, perturbationMax);
+    return { fraction: pct / 100, pct };
+  };
   const polygon = correct.polygons[0] ?? [];
   const width = correct.bounds.max[0] - correct.bounds.min[0];
   const height = correct.bounds.max[1] - correct.bounds.min[1];
@@ -663,74 +884,132 @@ export const semanticDistractorCandidates = (
   const candidates: Candidate[] = [];
 
   // Non-principal true silhouettes first: scarcest family, and admission
-  // (equivalence + containment) rejects most of them.
+  // (equivalence + containment) rejects most of them. They perturb no
+  // parameter, so perturbationPct is null.
   for (const { silhouette, axisDegrees } of options.nonPrincipalSilhouettes ?? []) {
     candidates.push(candidate(silhouette, "non-principal-silhouette", {
       type: "non-principal-silhouette",
       details: { axisDegrees: [...axisDegrees] },
-    }));
+    }, null));
   }
 
   // Protrusion added: extra tab on a long edge, on a slightly shrunk
   // outline so the object cannot simply fit through the larger opening.
+  // Tab height and outline shrink both scale with the drawn
+  // perturbation: at band 5 the tab is small and the shrink is ~3%
+  // (admission's containment check still has the final say).
   for (const edgeIndex of longestEdgeIndices(polygon, 2)) {
-    const tabHeight = diameter * random.float(0.1, 0.16);
-    const shrunk = scaleAroundCenter(correct, 0.9, 0.9);
+    const { fraction, pct } = drawPerturbation();
+    const tabHeight = diameter * clamp(0.05 + fraction * 0.45, 0.06, 0.19);
+    const outlineScale = 1 - clamp(fraction * 0.55, 0.03, 0.14);
+    const shrunk = scaleAroundCenter(correct, outlineScale, outlineScale);
     candidates.push(candidate(
       addTab(shrunk, edgeIndex, random.float(0.2, 0.35), random.float(0.3, 0.45), tabHeight),
       "protrusion-added",
       {
         type: "extra-feature",
-        details: { mutation: "extra-tab", edgeIndex, outlineScale: 0.9 },
+        details: { mutation: "extra-tab", edgeIndex, outlineScale },
       },
+      pct,
     ));
   }
 
   // Protrusion removed: truncate the most extreme vertex; fill a notch.
   if (polygon.length >= 4) {
     const extreme = extremeVertexIndex(polygon);
+    const truncation = drawPerturbation();
     candidates.push(candidate(
-      truncateVertex(correct, extreme, random.float(0.4, 0.55)),
+      truncateVertex(correct, extreme, clamp(truncation.fraction * 1.5, 0.07, 0.5)),
       "protrusion-removed",
       { type: "missing-feature", details: { mutation: "truncated-protrusion" } },
+      truncation.pct,
     ));
+    // A second truncation site (next most extreme vertex) for pool depth.
+    const centroid = polygonCentroid(polygon);
+    const secondExtreme = polygon
+      .map((point, index) => ({
+        index,
+        distance: Math.hypot(point[0] - centroid[0], point[1] - centroid[1]),
+      }))
+      .sort((a, b) => b.distance - a.distance)
+      .find(({ index }) => index !== extreme)?.index;
+    if (secondExtreme !== undefined) {
+      const secondTruncation = drawPerturbation();
+      candidates.push(candidate(
+        truncateVertex(
+          correct,
+          secondExtreme,
+          clamp(secondTruncation.fraction * 1.5, 0.07, 0.5),
+        ),
+        "protrusion-removed",
+        {
+          type: "missing-feature",
+          details: { mutation: "truncated-protrusion", vertexIndex: secondExtreme },
+        },
+        secondTruncation.pct,
+      ));
+    }
     const reflex = reflexVertexIndices(polygon);
     if (reflex.length > 0) {
-      const shrunk = scaleAroundCenter(correct, 0.9, 0.9);
+      const fill = drawPerturbation();
+      const outlineScale = 1 - clamp(fill.fraction * 0.55, 0.03, 0.14);
+      const shrunk = scaleAroundCenter(correct, outlineScale, outlineScale);
       candidates.push(candidate(
         fillConcavity(shrunk, reflex[0]!),
         "protrusion-removed",
         {
           type: "missing-feature",
-          details: { mutation: "filled-concavity", outlineScale: 0.9 },
+          details: { mutation: "filled-concavity", outlineScale },
         },
+        fill.pct,
       ));
       // Notch depth as a single proportion parameter (deeper / shallower).
-      for (const factor of [0.78, 1.18]) {
+      for (const sign of [-1, 1] as const) {
+        const { fraction, pct } = drawPerturbation();
+        const factor = 1 + sign * fraction;
+        // A shallower notch / longer protrusion at full size is a
+        // superset the object fits through; present it on a slightly
+        // shrunk outline (one semantic error at a wrong overall size),
+        // as with protrusion-added.
+        const outlineScale = sign > 0 ? 1 - fraction / 2 : 1;
         candidates.push(candidate(
-          moveVertexRadially(correct, reflex[0]!, factor),
+          scaleAroundCenter(
+            moveVertexRadially(correct, reflex[0]!, factor),
+            outlineScale,
+            outlineScale,
+          ),
           "single-parameter-proportion",
           {
             type: "wrong-concavity",
-            details: { parameter: "notch-depth", factor },
+            details: { parameter: "notch-depth", factor, outlineScale },
           },
+          pct,
         ));
       }
     }
     // Protrusion length as a single proportion parameter.
-    for (const factor of [0.84, 1.11]) {
+    for (const sign of [-1, 1] as const) {
+      const { fraction, pct } = drawPerturbation();
+      const factor = 1 + sign * fraction;
+      const outlineScale = sign > 0 ? 1 - fraction / 2 : 1;
       candidates.push(candidate(
-        moveVertexRadially(correct, extreme, factor),
+        scaleAroundCenter(
+          moveVertexRadially(correct, extreme, factor),
+          outlineScale,
+          outlineScale,
+        ),
         "single-parameter-proportion",
         {
           type: factor < 1 ? "too-narrow" : "too-wide",
-          details: { parameter: "protrusion-length", factor },
+          details: { parameter: "protrusion-length", factor, outlineScale },
         },
+        pct,
       ));
     }
   }
 
-  // Feature shift: band beyond a reflex level (or a quantile) moves sideways.
+  // Feature shift: band beyond a reflex level (or a quantile) moves
+  // sideways by the drawn percentage of the outline width/height.
   const reflex = reflexVertexIndices(polygon);
   const bandThreshold = (axis: 0 | 1): number => {
     const reflexPoint = reflex
@@ -742,21 +1021,35 @@ export const semanticDistractorCandidates = (
     return min + (max - min) * 0.62;
   };
   for (const direction of [1, -1] as const) {
+    const upper = drawPerturbation();
     candidates.push(candidate(
-      shiftFeatureBand(correct, 1, bandThreshold(1), direction * width * random.float(0.09, 0.13)),
+      shiftFeatureBand(
+        correct,
+        1,
+        bandThreshold(1),
+        direction * width * clamp(upper.fraction, 0.03, 0.22),
+      ),
       "feature-shift",
       {
         type: "wrong-position",
         details: { mutation: "shift-upper-feature", direction },
       },
+      upper.pct,
     ));
+    const side = drawPerturbation();
     candidates.push(candidate(
-      shiftFeatureBand(correct, 0, bandThreshold(0), direction * height * random.float(0.09, 0.13)),
+      shiftFeatureBand(
+        correct,
+        0,
+        bandThreshold(0),
+        direction * height * clamp(side.fraction, 0.03, 0.22),
+      ),
       "feature-shift",
       {
         type: "wrong-position",
         details: { mutation: "shift-side-feature", direction },
       },
+      side.pct,
     ));
   }
 
@@ -764,56 +1057,79 @@ export const semanticDistractorCandidates = (
   const topThreshold = correct.bounds.min[1] + height * 0.62;
   const bottomThreshold = correct.bounds.min[1] + height * 0.38;
   const rightThreshold = correct.bounds.min[0] + width * 0.62;
+  const leftThreshold = correct.bounds.min[0] + width * 0.38;
+  const midThreshold = correct.bounds.min[1] + height * 0.5;
   for (const [band, threshold, parameter] of [
     ["top", topThreshold, "top-width"],
     ["bottom", bottomThreshold, "base-width"],
     ["right", rightThreshold, "side-height"],
+    ["left", leftThreshold, "left-height"],
+    ["top", midThreshold, "mid-width"],
   ] as const) {
-    for (const factor of [0.84, 1.13]) {
+    for (const sign of [-1, 1] as const) {
+      const { fraction, pct } = drawPerturbation();
+      const factor = 1 + sign * fraction;
+      const outlineScale = sign > 0 ? 1 - fraction / 2 : 1;
       candidates.push(candidate(
-        scaleFeatureBand(correct, band, threshold, factor),
+        scaleAroundCenter(
+          scaleFeatureBand(correct, band, threshold, factor),
+          outlineScale,
+          outlineScale,
+        ),
         "single-parameter-proportion",
         {
           type: factor < 1 ? "too-narrow" : "too-wide",
-          details: { parameter, factor },
+          details: { parameter, factor, outlineScale },
         },
+        pct,
       ));
     }
   }
   // Overall width / height, one axis at a time (same shape, wrong size).
-  for (const [axis, factor] of [
-    ["x", random.float(0.87, 0.91)],
-    ["y", random.float(0.87, 0.91)],
-    ["x", random.float(1.07, 1.1)],
-    ["y", random.float(1.07, 1.1)],
+  for (const [axis, sign] of [
+    ["x", -1],
+    ["y", -1],
+    ["x", 1],
+    ["y", 1],
   ] as const) {
+    const { fraction, pct } = drawPerturbation();
+    const factor = 1 + sign * fraction;
+    // Growing one axis at full size contains the object; pair it with a
+    // larger shrink on the other axis (wrong aspect ratio, one error).
+    const otherFactor = sign > 0 ? 1 - fraction * 1.2 : 1;
     candidates.push(candidate(
       axis === "x"
-        ? scaleAroundCenter(correct, factor, 1)
-        : scaleAroundCenter(correct, 1, factor),
+        ? scaleAroundCenter(correct, factor, otherFactor)
+        : scaleAroundCenter(correct, otherFactor, factor),
       "single-parameter-proportion",
       {
         type: factor < 1 ? "too-narrow" : "too-wide",
         details: { parameter: axis === "x" ? "overall-width" : "overall-height", factor },
       },
+      pct,
     ));
   }
 
-  // Added concavity (notch where the object has none).
-  candidates.push(candidate(
-    addNotch(correct, random.float(0.18, 0.26)),
-    "concavity",
-    { type: "wrong-concavity", details: { mutation: "added-notch" } },
-  ));
+  // Added concavity (notch where the object has none), on two edges.
+  for (const edgeRank of [0, 1] as const) {
+    const notch = drawPerturbation();
+    candidates.push(candidate(
+      addNotch(correct, clamp(notch.fraction * 0.85, 0.035, 0.24), edgeRank),
+      "concavity",
+      { type: "wrong-concavity", details: { mutation: "added-notch", edgeRank } },
+      notch.pct,
+    ));
+  }
 
   // Another principal projection at a wrong size.
   for (const [index, projection] of validPrincipalProjections.entries()) {
     if (silhouetteFingerprint(projection) === silhouetteFingerprint(correct)) continue;
+    const { fraction, pct } = drawPerturbation();
     const narrowWidth = index % 2 === 0;
     candidates.push(candidate(
       narrowWidth
-        ? scaleAroundCenter(projection, 0.88, 0.97)
-        : scaleAroundCenter(projection, 0.97, 0.87),
+        ? scaleAroundCenter(projection, 1 - fraction, 1 - fraction / 3)
+        : scaleAroundCenter(projection, 1 - fraction / 3, 1 - fraction),
       "wrong-projection",
       {
         type: "wrong-projection",
@@ -822,20 +1138,27 @@ export const semanticDistractorCandidates = (
           mutation: narrowWidth ? "too-small-width" : "too-small-height",
         },
       },
+      pct,
     ));
   }
 
-  // Fallbacks: stronger single-axis shrinks, used only if the semantic
-  // pool cannot fill the set (e.g. a near-rectangular correct outline).
-  for (const [sx, sy] of [
-    [0.8, 1],
-    [1, 0.8],
-    [0.85, 0.92],
-    [0.92, 0.85],
-    [0.86, 0.86],
-    [0.76, 0.94],
-    [0.94, 0.76],
+  // Fallbacks: overall-size shrinks at band magnitude, used only if the
+  // semantic pool cannot fill the set (e.g. a near-rectangular correct
+  // outline). They are explicitly flagged (`fallback: true` in the
+  // recorded details and counted in difficultyComponents) rather than
+  // silently posing as semantic near misses.
+  for (const [xShare, yShare] of [
+    [1, 0],
+    [0, 1],
+    [0.7, 0.35],
+    [0.35, 0.7],
+    [0.6, 0.6],
+    [1, 0.25],
+    [0.25, 1],
   ] as const) {
+    const { fraction, pct } = drawPerturbation();
+    const sx = 1 - fraction * xShare;
+    const sy = 1 - fraction * yShare;
     candidates.push(candidate(
       scaleAroundCenter(correct, sx, sy),
       "single-parameter-proportion",
@@ -847,6 +1170,7 @@ export const semanticDistractorCandidates = (
           factorY: sy,
         },
       },
+      pct,
       true,
     ));
   }
@@ -940,15 +1264,19 @@ export const principalProjectionClasses = (
 
 const admitCandidate = (
   entry: Candidate,
+  similarity: number,
   correct: CanonicalSection2D,
   validPrincipalProjections: readonly CanonicalSection2D[],
   fingerprints: Set<string>,
+  spec: ApertureDifficultySpec,
 ): ApertureDistractor | undefined => {
   const fingerprint = silhouetteFingerprint(entry.silhouette);
   if (fingerprints.has(fingerprint)) return undefined;
   if (!isSimpleSilhouette(entry.silhouette)) return undefined;
   if (!passesSilhouetteQualityFloor(entry.silhouette)) return undefined;
-  if (!meaningfullyDifferent(correct, entry.silhouette)) return undefined;
+  if (!meaningfullyDifferent(correct, entry.silhouette, spec.minContourSeparation)) {
+    return undefined;
+  }
   // Reject any candidate the object could actually pass through: congruent
   // to a principal projection under rotation/reflection (subsumed by
   // containment), or able to contain one at some placement. Opposite
@@ -958,54 +1286,152 @@ const admitCandidate = (
   if (validPrincipalProjections.some((projection) =>
     apertureCanContain(entry.silhouette, projection))) return undefined;
   fingerprints.add(fingerprint);
-  return { ...entry, fingerprint };
+  return {
+    ...entry,
+    fingerprint,
+    similarity,
+    fallback: entry.fallback ?? false,
+  };
 };
 
-/** Near-miss desirability: contour distance in [0.04, 0.25] scores best. */
-const closenessScore = (distance: number): number => {
-  if (distance < 0.04) return distance / 0.04;
-  if (distance <= 0.25) return 1;
-  return Math.max(0, 1 - (distance - 0.25) / 0.25);
+/** 1 inside the band's similarity band, decaying linearly outside it. */
+const similarityBandScore = (similarity: number, spec: ApertureDifficultySpec): number => {
+  const [low, high] = spec.similarityBand;
+  if (similarity >= low && similarity <= high) return 1;
+  const distance = similarity < low ? low - similarity : similarity - high;
+  return Math.max(0, 1 - distance / 0.25);
 };
 
+const medianOf = (values: readonly number[]): number => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[middle]!
+    : (sorted[middle - 1]! + sorted[middle]!) / 2;
+};
+
+/**
+ * Chooses the distractor set for the band: among all combinations of
+ * admitted candidates that are pairwise meaningfully different and
+ * pairwise non-congruent, the one maximizing kind weight + similarity
+ * band fit + kind/parameter diversity, with the median similarity in
+ * the band and the single-parameter floor as strong terms. This is a
+ * near-miss band selection, not maximin: a candidate far *below* the
+ * similarity band scores as poorly as one above it.
+ */
 const selectDistractors = (
   admitted: readonly ApertureDistractor[],
-  correct: CanonicalSection2D,
   count: number,
+  spec: ApertureDifficultySpec,
   jitter: ReadonlyMap<string, number>,
 ): ApertureDistractor[] => {
-  const selected: ApertureDistractor[] = [];
-  while (selected.length < count) {
-    let best: ApertureDistractor | undefined;
-    let bestScore = Number.NEGATIVE_INFINITY;
-    for (const entry of admitted) {
-      if (selected.includes(entry)) continue;
-      if (selected.some(({ silhouette }) =>
-        !meaningfullyDifferent(silhouette, entry.silhouette))) continue;
-      // No two choices may be congruent under rotation/reflection, even if
-      // their presented coordinates look well separated.
-      if (selected.some(({ silhouette }) =>
-        silhouetteEquivalent(silhouette, entry.silhouette))) continue;
-      const kindNovel = selected.every(({ kind }) => kind !== entry.kind) ? 1 : 0;
-      const score = kindNovel * 2
-        + closenessScore(contourDistance(correct, entry.silhouette))
-        + (entry.kind === "non-principal-silhouette" ? 0.5 : 0)
-        + (jitter.get(entry.fingerprint) ?? 0);
-      if (score > bestScore) {
-        best = entry;
-        bestScore = score;
-      }
+  // Pairwise compatibility, computed once: combinations then only look
+  // entries up. Equivalence has area/diameter prefilters, so this stays
+  // cheap for non-congruent pairs.
+  const areas = admitted.map(({ silhouette }) => silhouetteArea(silhouette));
+  const compatible: boolean[][] = admitted.map((a, first) =>
+    admitted.map((b, second) => {
+      if (first === second) return true;
+      if (!meaningfullyDifferent(
+        a.silhouette,
+        b.silhouette,
+        spec.minContourSeparation * 0.55,
+      )) return false;
+      // Congruent outlines have equal area; only run the full
+      // equivalence search when areas match to 0.1%.
+      const areaA = areas[first]!;
+      const areaB = areas[second]!;
+      if (Math.abs(areaA - areaB) > 0.001 * Math.max(areaA, areaB)) return true;
+      return !silhouetteEquivalent(a.silhouette, b.silhouette);
+    }));
+  const parameterKey = (entry: ApertureDistractor): string =>
+    `${entry.kind}:${String(entry.reason.details?.parameter
+      ?? entry.reason.details?.mutation ?? "")}`;
+  const kindIndex = new Map<string, number>();
+  const parameterIndex = new Map<string, number>();
+  const indexOf = (map: Map<string, number>, key: string): number => {
+    let index = map.get(key);
+    if (index === undefined) {
+      index = map.size;
+      map.set(key, index);
     }
-    if (best === undefined) break;
-    selected.push(best);
-  }
-  return selected;
+    return index;
+  };
+  const kindBits = admitted.map((entry) => 1 << indexOf(kindIndex, entry.kind));
+  const parameterBits = admitted.map((entry) =>
+    1 << indexOf(parameterIndex, parameterKey(entry)));
+  const popcount = (value: number): number => {
+    let count = 0;
+    let rest = value;
+    while (rest !== 0) {
+      rest &= rest - 1;
+      count += 1;
+    }
+    return count;
+  };
+  const entryScore = (entry: ApertureDistractor): number =>
+    spec.kindWeights[entry.kind]
+    // A proven non-principal silhouette is the scarcest family (most
+    // off-axis outlines contain a principal projection and are rejected
+    // at admission); when one survives, prefer keeping it.
+    + (entry.kind === "non-principal-silhouette" ? 1.8 : 0)
+    + similarityBandScore(entry.similarity, spec) * 1.5
+    // Grossly different or near-identical outlines are poor distractors
+    // at every band, whatever the band fit says.
+    - (entry.similarity < 0.38 ? 1.5 : 0)
+    - (entry.similarity > 0.98 ? 1.5 : 0)
+    - (entry.fallback ? 4 : 0)
+    + (jitter.get(entry.fingerprint) ?? 0);
+
+  let best: ApertureDistractor[] = [];
+  let bestScore = Number.NEGATIVE_INFINITY;
+  // The single-parameter floor is a hard constraint whenever any
+  // compatible set meets it; only if none does is the best shortfall
+  // set returned (the validator then rejects the seed, explicitly).
+  let fallbackBest: ApertureDistractor[] = [];
+  let fallbackBestScore = Number.NEGATIVE_INFINITY;
+  const chosen: number[] = [];
+  const visit = (start: number): void => {
+    if (chosen.length === count) {
+      const set = chosen.map((index) => admitted[index]!);
+      const median = medianOf(set.map(({ similarity }) => similarity));
+      const [low, high] = spec.similarityBand;
+      const medianDistance = median < low ? low - median : median > high ? median - high : 0;
+      const singleParameterCount = set.filter(
+        ({ kind }) => kind === "single-parameter-proportion",
+      ).length;
+      const score = set.reduce((sum, entry) => sum + entryScore(entry), 0)
+        + popcount(chosen.reduce((mask, index) => mask | kindBits[index]!, 0)) * 0.35
+        + popcount(chosen.reduce((mask, index) => mask | parameterBits[index]!, 0)) * 0.15
+        - medianDistance * 10;
+      if (singleParameterCount >= spec.minSingleParameterDistractors
+        && singleParameterCount <= spec.maxSingleParameterDistractors) {
+        if (score > bestScore) {
+          bestScore = score;
+          best = set;
+        }
+      } else if (score > fallbackBestScore) {
+        fallbackBestScore = score;
+        fallbackBest = set;
+      }
+      return;
+    }
+    for (let index = start; index < admitted.length; index += 1) {
+      if (admitted.length - index < count - chosen.length) break;
+      if (chosen.some((other) => !compatible[other]![index])) continue;
+      chosen.push(index);
+      visit(index + 1);
+      chosen.pop();
+    }
+  };
+  visit(0);
+  return best.length === count ? best : fallbackBest;
 };
 
 /**
  * Produce coherent wrong openings and choose a pairwise-separated,
- * kind-diverse near-miss set. Throws when fewer than `count` candidates
- * survive admission (the seed is then rejected upstream).
+ * band-similarity distractor set. Throws when fewer than `count`
+ * candidates survive admission (the seed is then rejected upstream).
  */
 export const generateApertureDistractors = (
   correct: CanonicalSection2D,
@@ -1015,38 +1441,40 @@ export const generateApertureDistractors = (
 ): readonly ApertureDistractor[] => {
   const random = options.random
     ?? createRandomSource(`aperture-distractors:${silhouetteFingerprint(correct)}`);
+  const spec = APERTURE_DIFFICULTY_SPECS[options.difficulty ?? 3];
   const candidates = semanticDistractorCandidates(correct, validPrincipalProjections, {
     ...options,
     random,
   });
-  // Admit lazily in preference order (non-principal first, then near
-  // misses, fallbacks last): containment admission is the expensive check,
-  // and a dozen admitted candidates with several kinds is plenty to select
-  // from. If selection cannot fill the set, admit more and retry.
+  // Admit lazily in preference order (kind weight + similarity band fit,
+  // round-robin across kinds, fallbacks last): containment admission is
+  // the expensive check, and ~12 admitted candidates is plenty for the
+  // combination selection. If selection cannot fill the set, admit the
+  // rest and retry.
   const kindRank = new Map<string, number>();
   const ordered = candidates
     .map((entry, index) => {
       const rank = kindRank.get(entry.kind) ?? 0;
       kindRank.set(entry.kind, rank + 1);
+      const similarity = silhouetteSimilarity(correct, entry.silhouette).iou;
       return {
         entry,
+        similarity,
         index,
-        rank,
-        distance: contourDistance(correct, entry.silhouette),
+        score: spec.kindWeights[entry.kind]
+          + (entry.kind === "non-principal-silhouette" ? 1.8 : 0)
+          + similarityBandScore(similarity, spec) * 1.5
+          // Rank-major ordering: best candidate of every kind is
+          // examined before second candidates, so the admitted pool
+          // covers all families (including scarce non-principal
+          // silhouettes) instead of filling with single-parameter
+          // variants.
+          - rank * 1.1
+          - (entry.fallback ? 10 : 0),
       };
     })
-    .sort((a, b) => {
-      const fallbackOrder = Number(a.entry.fallback ?? false)
-        - Number(b.entry.fallback ?? false);
-      if (fallbackOrder !== 0) return fallbackOrder;
-      const nonPrincipalOrder = Number(b.entry.kind === "non-principal-silhouette")
-        - Number(a.entry.kind === "non-principal-silhouette");
-      if (nonPrincipalOrder !== 0) return nonPrincipalOrder;
-      // Round-robin across kinds so a small admitted pool stays diverse.
-      if (a.rank !== b.rank) return a.rank - b.rank;
-      return closenessScore(b.distance) - closenessScore(a.distance) || a.index - b.index;
-    })
-    .map(({ entry }) => entry);
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(({ entry, similarity }) => ({ entry, similarity }));
 
   const projectionClasses = principalProjectionClasses(validPrincipalProjections);
   const fingerprints = new Set([silhouetteFingerprint(correct)]);
@@ -1055,26 +1483,35 @@ export const generateApertureDistractors = (
   let cursor = 0;
   const admitMore = (targetAdmitted: number): void => {
     while (cursor < ordered.length && admitted.length < targetAdmitted) {
-      const entry = ordered[cursor]!;
+      const { entry, similarity } = ordered[cursor]!;
       cursor += 1;
       const distractor = admitCandidate(
         entry,
+        similarity,
         correct,
         projectionClasses,
         fingerprints,
+        spec,
       );
       if (distractor !== undefined) {
         admitted.push(distractor);
-        jitter.set(distractor.fingerprint, random.float(0, 0.05));
+        jitter.set(distractor.fingerprint, random.float(0, 0.08));
       }
     }
   };
 
-  admitMore(9);
-  let selected = selectDistractors(admitted, correct, count, jitter);
-  if (selected.length < count) {
+  admitMore(12);
+  let selected = selectDistractors(admitted, count, spec, jitter);
+  const singleParameterCount = (set: readonly ApertureDistractor[]): number =>
+    set.filter(({ kind }) => kind === "single-parameter-proportion").length;
+  if (selected.length < count
+    || singleParameterCount(selected) < spec.minSingleParameterDistractors
+    || singleParameterCount(selected) > spec.maxSingleParameterDistractors) {
+    // The admitted pool could not meet the single-parameter floor/
+    // ceiling; admit the remaining candidates and reselect rather
+    // than emitting an off-contract set.
     admitMore(Number.POSITIVE_INFINITY);
-    selected = selectDistractors(admitted, correct, count, jitter);
+    selected = selectDistractors(admitted, count, spec, jitter);
   }
   if (selected.length < count) {
     throw new Error(

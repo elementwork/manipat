@@ -33,9 +33,16 @@ import {
   APERTURE_TEMPLATES,
 } from "@manipat/object-generator";
 import {
+  APERTURE_DIFFICULTY_SPECS,
+  type ApertureDifficultyBand,
+  type ApertureDifficultyComponents,
+} from "./difficulty.js";
+import {
   generateApertureDistractors,
   passesSilhouetteQualityFloor,
   principalProjectionClasses,
+  silhouetteCentroid,
+  silhouetteComplexity,
   type NonPrincipalSilhouette,
 } from "./distractors.js";
 import {
@@ -243,6 +250,7 @@ export const selectPictorialPresentation = (
   orientation: Vec3,
   silhouette: CanonicalSection2D,
   random: RandomSource,
+  options: { readonly invertedRate?: number } = {},
 ): PictorialPresentation => {
   const scores = pictorialSpinScores(mesh, orientation, silhouette);
   const best = scores.reduce((winner, entry) =>
@@ -258,7 +266,9 @@ export const selectPictorialPresentation = (
     entry.decisiveVisibility
     >= Math.max(MIN_PICTORIAL_DECISIVE_VISIBILITY, best.decisiveVisibility - 0.15));
   const chosen = random.pick(eligible);
-  const inverted = random.pick([false, false, true] as const);
+  // Upside-down presentation rate rises with band (difficulty.ts);
+  // default preserves the batch-4 one-in-three rate.
+  const inverted = random.float(0, 1) < (options.invertedRate ?? 1 / 3);
   if (!inverted) return { ...chosen, inverted };
   const negate = ([x, y, z]: Vec3): Vec3 => [-x, -y, -z];
   return {
@@ -311,23 +321,89 @@ export const apertureTemplateFamily = (templateId: string): ApertureTemplateFami
 };
 
 /**
- * Vocabulary regression (batch 4, audit §6.1): the default pool is
- * base+1–3-feature objects (keyhole bank first, then legacy/rich families,
- * all ≤3 features); the advanced bank's 4–6-feature composites are a
- * minority at every band (0% at d1–d2, ≈14% at d3, ≈19% at d4–d5) instead
- * of the previous 100% at d4–d5. Weights are bank repetitions; the
- * resulting shares are asserted in tests via `apertureTemplatePoolFor`.
- * Difficulty differentiation within the vocabulary (target complexity,
- * distractor closeness) is batch 5; d4/d5 share a pool for now.
+ * Vocabulary regression (batch 4, audit §6.1) plus batch-5 feature-count
+ * ladder: the default pool is base+1–3-feature objects (keyhole bank
+ * first, then legacy/rich families); the advanced bank's composites are
+ * a minority at every band (0% at d1–d2, ≤20% of the pool at d3–d5,
+ * asserted in tests via `apertureTemplatePoolFor`) instead of the
+ * previous 100% at d4–d5. Within each family, templates are repeated
+ * by a feature-count multiplier for the band, so mean feature count
+ * rises with band while band 5 stays dominated by base+1–3 objects
+ * (its extra difficulty comes from 3-7% near-miss distractors, the
+ * similarity band, inversion rate and target complexity — see
+ * difficulty.ts). Band 4 and 5 pools therefore differ in family mix
+ * and feature multiplier, not just in a complexity threshold.
  */
 export const APERTURE_POOL_FAMILY_WEIGHTS: Readonly<
-  Record<1 | 2 | 3 | 4 | 5, Readonly<Record<ApertureTemplateFamily, number>>>
+  Record<ApertureDifficultyBand, Readonly<Record<ApertureTemplateFamily, number>>>
 > = {
-  1: { keyhole: 4, legacy: 2, rich: 1, advanced: 0 },
-  2: { keyhole: 4, legacy: 1, rich: 2, advanced: 0 },
-  3: { keyhole: 4, legacy: 1, rich: 2, advanced: 1 },
-  4: { keyhole: 3, legacy: 0, rich: 2, advanced: 1 },
-  5: { keyhole: 3, legacy: 0, rich: 2, advanced: 1 },
+  1: { keyhole: 7, legacy: 2, rich: 1, advanced: 0 },
+  2: { keyhole: 5, legacy: 1, rich: 2, advanced: 0 },
+  3: { keyhole: 5, legacy: 1, rich: 2, advanced: 1 },
+  4: { keyhole: 6, legacy: 0, rich: 2, advanced: 1 },
+  5: { keyhole: 6, legacy: 0, rich: 2, advanced: 1 },
+};
+
+/**
+ * Feature count (provenance operations beyond the base body) per
+ * template, measured from the object-generator banks. Used only for
+ * pool weighting; the emitted question records the actual count from
+ * its own provenance. Unknown templates default to 2.
+ */
+export const APERTURE_TEMPLATE_FEATURE_COUNTS: Readonly<Record<string, number>> = {
+  "K01-wedge-narrow-base": 1,
+  "K02-wedge-base-tab": 2,
+  "K03-plinth-cylinder-tab": 2,
+  "K04-l-base-notch-boss": 2,
+  "K05-slanted-roof-slot": 2,
+  "K06-stepped-wedge-notch": 3,
+  "T01-cuboid-notch": 1,
+  "T02-cuboid-wedge": 1,
+  "T03-cuboid-cylinder-boss": 1,
+  "T04-cuboid-through-hole": 1,
+  "T05-cuboid-slot": 1,
+  "T06-stepped-block": 1,
+  "T07-l-prism": 1,
+  "T08-t-prism": 1,
+  "T09-prism-boss": 1,
+  "T10-cuboid-wedge-slot": 2,
+  "A11-tiered-notched-block": 3,
+  "A12-asymmetric-cross": 2,
+  "A13-faceted-step": 1,
+  "A14-forked-tower": 3,
+  "A15-double-slot-step": 3,
+  "A16-hollow-faceted-tier": 2,
+  "A17-nested-faceted-boss": 2,
+  "A18-faceted-wing-notch": 2,
+  "A19-rounded-recess-slab": 3,
+  "A20-compound-cylinder-tower": 4,
+  "A21-tapered-faceted-crown": 3,
+  "A22-staggered-rail-tabs": 5,
+  "A23-arch-bridge-recess": 4,
+  "A24-dual-pocket-tier": 4,
+  "A25-faceted-fork-bridge": 4,
+  "A26-mixed-prism-cylinder": 3,
+};
+
+/**
+ * Pool repetition multiplier by template feature count and band.
+ * Band 1 excludes 3+-feature templates; band 5 excludes 1-feature
+ * templates and caps 4+-feature composites at the base multiplier so
+ * advanced share stays controlled.
+ */
+const featureCountMultiplier = (
+  difficulty: ApertureDifficultyBand,
+  featureCount: number,
+): number => {
+  switch (difficulty) {
+    case 1: return featureCount <= 1 ? 3 : featureCount === 2 ? 1 : 0;
+    case 2: return featureCount <= 2 ? 2 : 1;
+    case 3: return featureCount === 1 ? 1 : 2;
+    case 4: return featureCount === 1 ? 0 : featureCount === 2 ? 2 : 3;
+    case 5: return featureCount === 1 ? 0 : featureCount === 2 ? 1
+      : featureCount === 3 ? 3 : 1;
+    default: return difficulty satisfies never;
+  }
 };
 
 type ApertureTemplate = typeof APERTURE_TEMPLATES[number];
@@ -341,11 +417,22 @@ const FAMILY_BANKS: Readonly<Record<ApertureTemplateFamily, readonly ApertureTem
 
 /** Weighted template pool for a difficulty band (repetitions = weight). */
 export const apertureTemplatePoolFor = (
-  difficulty: 1 | 2 | 3 | 4 | 5,
+  difficulty: ApertureDifficultyBand,
 ): readonly ApertureTemplate[] => {
   const weights = APERTURE_POOL_FAMILY_WEIGHTS[difficulty];
   return (Object.keys(FAMILY_BANKS) as ApertureTemplateFamily[]).flatMap((family) =>
-    Array.from({ length: weights[family] }, () => FAMILY_BANKS[family]).flat());
+    FAMILY_BANKS[family].flatMap((template) => {
+      // The through-hole cuboid's silhouettes are plain rectangles
+      // (complexity 4): below the band-2+ target floor, so it would be
+      // rejected on every seed. It remains a band-1 object.
+      if (template.id === "T04-cuboid-through-hole" && difficulty >= 2) return [];
+      const repetitions = weights[family]
+        * featureCountMultiplier(
+          difficulty,
+          APERTURE_TEMPLATE_FEATURE_COUNTS[template.id] ?? 2,
+        );
+      return Array.from({ length: repetitions }, () => template);
+    }));
 };
 
 const concavityCount = (polygon: readonly Vec2[]): number => polygon.reduce(
@@ -360,19 +447,25 @@ const concavityCount = (polygon: readonly Vec2[]): number => polygon.reduce(
   0,
 );
 
-// Complexity sums over every disjoint component: a two-block silhouette is
-// genuinely more complex than its largest block alone (audit P0-9).
-const projectionComplexity = (silhouette: CanonicalSection2D): number =>
-  silhouette.polygons.reduce(
-    (sum, polygon) => sum + polygon.length + concavityCount(polygon) * 2,
-    Math.max(0, silhouette.polygons.length - 1) * 4,
-  );
+// Shared with the validator; collinear-cleaned so presentation
+// rotation cannot change the measured complexity (see distractors.ts).
+const projectionComplexity = silhouetteComplexity;
 
+/**
+ * Difficulty score from comparable components (batch 5): feature count,
+ * target-outline complexity, distractor similarity (nearer = harder),
+ * perturbation magnitude (smaller = harder) and entry-direction
+ * inversion — not raw vertex counts, which are not comparable across
+ * outline families.
+ */
 const difficultyFor = (
   silhouette: CanonicalSection2D,
-  requestedBand: 1 | 2 | 3 | 4 | 5,
+  requestedBand: ApertureDifficultyBand,
   semanticFeatureCount: number,
   featureCount: number,
+  medianSimilarity: number,
+  medianPerturbationPct: number,
+  inversion: boolean,
 ): ApertureQuestion["difficulty"] => {
   const concavities = silhouette.polygons.reduce(
     (sum, polygon) => sum + concavityCount(polygon),
@@ -382,21 +475,27 @@ const difficultyFor = (
     (sum, polygon) => sum + polygon.length,
     0,
   );
-  const raw = requestedBand * 10
-    + concavities * 2
-    + Math.min(vertexCount, 30) / 10
-    + Math.min(semanticFeatureCount, 8) * 0.75;
+  const complexity = projectionComplexity(silhouette);
+  const raw = requestedBand * 8
+    + featureCount * 2
+    + Math.min(complexity, 24) * 0.5
+    + medianSimilarity * 18
+    + Math.max(0, 30 - medianPerturbationPct) * 0.35
+    + (inversion ? 2 : 0);
   return {
     raw,
-    normalized: clamp(raw / 65, 0, 1),
+    normalized: clamp(raw / 90, 0, 1),
     band: requestedBand,
     components: {
       requestedBand,
       concavityCount: concavities,
       vertexCount,
-      projectionComplexity: projectionComplexity(silhouette),
+      projectionComplexity: complexity,
       semanticFeatureCount,
       featureCount,
+      medianSimilarityPct: medianSimilarity * 100,
+      medianPerturbationPct,
+      inversion: inversion ? 1 : 0,
     },
   };
 };
@@ -434,8 +533,13 @@ const NON_PRINCIPAL_ROTATIONS: readonly Vec3[] = [
   [12, 48, -18],
 ];
 
-/** In-plane presentation rotation about the silhouette centre. */
-const rotateSilhouette = (
+/**
+ * In-plane presentation rotation about the area centroid. The centroid
+ * is rotation-equivariant, so the validator can un-rotate a presented
+ * choice by its recorded rotation (about its presented centroid) and
+ * recompute distractor similarity in the pre-presentation frame.
+ */
+export const rotateSilhouette = (
   silhouette: CanonicalSection2D,
   degrees: number,
 ): CanonicalSection2D => {
@@ -443,8 +547,7 @@ const rotateSilhouette = (
   const angle = (degrees * Math.PI) / 180;
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
-  const cx = (silhouette.bounds.min[0] + silhouette.bounds.max[0]) / 2;
-  const cy = (silhouette.bounds.min[1] + silhouette.bounds.max[1]) / 2;
+  const [cx, cy] = silhouetteCentroid(silhouette);
   return mapSilhouette(silhouette, ([x, y]): Vec2 => [
     cx + (x - cx) * cos - (y - cy) * sin,
     cy + (x - cx) * sin + (y - cy) * cos,
@@ -499,21 +602,33 @@ export class ApertureGenerator {
     ])).values()];
     if (uniquePrincipal.length === 0) throw new Error("Aperture object produced no principal projection");
 
-    const minimumComplexity = ({ 1: 4, 2: 5, 3: 6, 4: 7, 5: 8 } as const)[difficulty];
+    const spec = APERTURE_DIFFICULTY_SPECS[difficulty];
     const complexCandidates = principal.filter(({ silhouette }) =>
-      projectionComplexity(silhouette) >= minimumComplexity);
+      projectionComplexity(silhouette) >= spec.minTargetComplexity);
+    // No silent complexity fallback (batch 5): if no principal
+    // projection is complex enough for the band, the seed is rejected
+    // instead of emitting an easier question labelled as this band.
+    if (complexCandidates.length === 0) {
+      throw new Error(
+        `Rejected ${objectTemplate.id}: no principal projection reaches `
+        + `band-${difficulty} target complexity ${spec.minTargetComplexity}`,
+      );
+    }
     // Prefer targets clearing the silhouette quality floor (no slit or
-    // pure-rectangle correct outline) when the object offers one.
+    // pure-rectangle correct outline) when the object offers one; whether
+    // the chosen target clears it is recorded in difficultyComponents.
     const qualityCandidates = complexCandidates.filter(({ silhouette }) =>
       passesSilhouetteQualityFloor(silhouette));
-    const rankedCandidates = [...principal].sort((a, b) =>
-      projectionComplexity(b.silhouette) - projectionComplexity(a.silhouette));
-    const targetPool = qualityCandidates.length > 0
-      ? qualityCandidates
-      : complexCandidates.length > 0
-        ? complexCandidates
-        : rankedCandidates.slice(0, 1);
-    const target = rootRandom.fork("target-projection").pick(targetPool);
+    const basePool = qualityCandidates.length > 0 ? qualityCandidates : complexCandidates;
+    // Entry-direction ladder: inversion (opposite-side entry) probability
+    // rises with band. If the drawn category offers no complex target,
+    // the other category is used and the fallback is recorded, not silent.
+    const targetRandom = rootRandom.fork("target-projection");
+    const wantInversion = targetRandom.float(0, 1) < spec.inversionRate;
+    const categoryPool = basePool.filter(({ inversion }) => inversion === wantInversion);
+    const entryDirectionFallback = categoryPool.length === 0;
+    const target = targetRandom.pick(entryDirectionFallback ? basePool : categoryPool);
+    const targetQualityFloorMet = passesSilhouetteQualityFloor(target.silhouette);
     const orientationDegrees = target.orientationDegrees;
     const correctSilhouette = target.silhouette;
 
@@ -527,6 +642,7 @@ export class ApertureGenerator {
       orientationDegrees,
       correctSilhouette,
       rootRandom.fork("pictorial-presentation"),
+      { invertedRate: spec.pictorialInvertedRate },
     );
     const pictorialSpin = pictorial.spin;
     const pictorialView = createOrthographicView(mesh, pictorial.frame, {
@@ -553,6 +669,7 @@ export class ApertureGenerator {
       {
         nonPrincipalSilhouettes,
         random: rootRandom.fork("distractors"),
+        difficulty,
       },
     );
     const rawChoices = [
@@ -562,6 +679,9 @@ export class ApertureGenerator {
         isCorrect: true,
         kind: null as string | null,
         reason: undefined as ApertureChoice["distractorReason"],
+        similarity: null as number | null,
+        perturbationPct: null as number | null,
+        fallback: false,
       },
       ...distractors.map((distractor) => ({
         silhouette: distractor.silhouette,
@@ -569,6 +689,9 @@ export class ApertureGenerator {
         isCorrect: false,
         kind: distractor.kind as string | null,
         reason: distractor.reason as ApertureChoice["distractorReason"],
+        similarity: distractor.similarity as number | null,
+        perturbationPct: distractor.perturbationPct,
+        fallback: distractor.fallback,
       })),
     ];
     const shuffled = rootRandom.fork("choice-order").shuffle(rawChoices);
@@ -611,11 +734,18 @@ export class ApertureGenerator {
     let presented = presentWith(
       shuffled.map(() => presentationRandom.pick(PRESENTATION_ROTATIONS)),
     );
+    let presentationRotationFallback = false;
     for (let attempt = 0; attempt < 5 && !presentedDistractorsAreSafe(presented); attempt += 1) {
-      presented = attempt < 4
-        ? presentWith(shuffled.map(() => presentationRandom.pick(PRESENTATION_ROTATIONS)))
+      if (attempt < 4) {
+        presented = presentWith(
+          shuffled.map(() => presentationRandom.pick(PRESENTATION_ROTATIONS)),
+        );
+      } else {
         // Final fallback: the exact admission-proven presentation.
-        : presentWith(shuffled.map(() => 0));
+        // Recorded in difficultyComponents, never silent.
+        presentationRotationFallback = true;
+        presented = presentWith(shuffled.map(() => 0));
+      }
     }
     const correctPresented = presented.find(({ isCorrect }) => isCorrect)!;
     const targetFingerprint = correctPresented.fingerprint;
@@ -662,6 +792,47 @@ export class ApertureGenerator {
     // (L/T prism with no further operations) still counts as one feature.
     const featureCount = Math.max(1, semanticFeatureCount - 1);
     const templateFamily = apertureTemplateFamily(objectTemplate.id);
+    // Batch-5 difficulty components: measured distractor similarities
+    // (pre-presentation IoU), drawn perturbation percentages, and every
+    // fallback flag, aligned with the presented choice order.
+    const distractorSimilarities = presented.map(({ similarity }) => similarity);
+    const sortedSimilarities = distractorSimilarities
+      .filter((value): value is number => value !== null)
+      .sort((a, b) => a - b);
+    const medianSimilarity = sortedSimilarities.length === 0
+      ? 0
+      : (sortedSimilarities[1]! + sortedSimilarities[2]!) / 2;
+    const perturbationPcts = presented.map(({ perturbationPct }) => perturbationPct);
+    const sortedPerturbations = perturbationPcts
+      .filter((value): value is number => value !== null)
+      .sort((a, b) => a - b);
+    const medianPerturbationPct = sortedPerturbations.length === 0
+      ? spec.perturbationPctRange[0]
+      : sortedPerturbations[Math.floor(sortedPerturbations.length / 2)]!;
+    const difficultyComponents: ApertureDifficultyComponents = {
+      band: difficulty,
+      featureCount,
+      templateFamily,
+      perturbationBandPct: spec.perturbationPctRange,
+      perturbationPcts,
+      similarityBand: spec.similarityBand,
+      distractorSimilarities,
+      medianSimilarity,
+      similarityBandMet: medianSimilarity >= spec.similarityBand[0]
+        && medianSimilarity <= spec.similarityBand[1],
+      singleParameterDistractorCount: presented.filter(
+        ({ kind }) => kind === "single-parameter-proportion",
+      ).length,
+      fallbackDistractorCount: presented.filter(({ fallback }) => fallback).length,
+      entryDirection: target.direction,
+      inversion: target.inversion,
+      entryDirectionFallback,
+      targetComplexity: projectionComplexity(correctSilhouette),
+      targetQualityFloorMet,
+      presentationRotationDegrees: presented.map(({ rotation }) => rotation),
+      presentationRotationFallback,
+      pictorialInverted: pictorial.inverted,
+    };
     const baseQuestion: ApertureQuestion = {
       id: questionId,
       engineVersion: "0.1.0",
@@ -679,7 +850,15 @@ export class ApertureGenerator {
       choices,
       correctChoiceIndex,
       explanation,
-      difficulty: difficultyFor(correctSilhouette, difficulty, semanticFeatureCount, featureCount),
+      difficulty: difficultyFor(
+        correctSilhouette,
+        difficulty,
+        semanticFeatureCount,
+        featureCount,
+        medianSimilarity,
+        medianPerturbationPct,
+        target.inversion,
+      ),
       validation: { passed: false, checks: [] },
       fingerprints: {
         recipe: recipeFingerprint,
@@ -729,6 +908,10 @@ export class ApertureGenerator {
         displayScale: APERTURE_DISPLAY_SCALE,
         sharedViewBox: viewBox,
         objectFamily: templateFamily,
+        // Batch-5 difficulty contract record (see difficulty.ts); the
+        // validator recomputes similarities from the presented geometry
+        // and band-checks perturbation percentages against it.
+        difficultyComponents,
       },
     };
     // Independent solver check: rebuild the object from its model parameters

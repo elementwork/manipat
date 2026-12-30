@@ -1,7 +1,9 @@
 import { createVoxelInstancedRender } from "@manipat/renderer-three";
 import { describe, expect, it } from "vitest";
 import {
+  CUBE_DIFFICULTY_SPECS,
   VoxelStructure,
+  cubeStructureMetrics,
   exposedVoxelFaces,
   findColumnAblationViolations,
   findCubeAblationViolations,
@@ -60,10 +62,34 @@ const questionFor = (
       matchingCubes: [],
       count: choices[correctChoiceIndex] ?? 0,
     },
-    difficulty: { raw: 30, normalized: 0.5, band: 3, components: {} },
+    difficulty: { raw: 30, normalized: 0.6, band: 3, components: {} },
     validation: { passed: false, checks: [] },
     fingerprints: { figure: "test" },
-    metadata: {},
+    metadata: {
+      // Recorded components describe the figure truthfully; whether
+      // the figure meets the band-3 ranges is checked separately.
+      difficultyComponents: (() => {
+        const metrics = cubeStructureMetrics(structure);
+        const spec = CUBE_DIFFICULTY_SPECS[3];
+        return {
+          band: 3,
+          targetCubeRange: [...spec.targetCubeRange],
+          cubeCount: metrics.cubeCount,
+          floatingTarget: metrics.floatingCount,
+          floatingCount: metrics.floatingCount,
+          hiddenEssentialTarget: [...spec.hiddenEssentialRange],
+          hiddenEssentialCount: metrics.hiddenEssentialCount,
+          hiddenCount: metrics.hiddenCount,
+          depthLayersTarget: [...spec.depthLayersRange],
+          depthLayers: metrics.depthLayers,
+          structureKind: metrics.structureKind,
+          targetPaintedFaces,
+          targetPaintedFacesWeights: [...spec.targetPaintedFacesWeights],
+          generationAttempts: 1,
+          downgradedFrom: null,
+        };
+      })(),
+    },
   };
 };
 
@@ -163,8 +189,10 @@ describe("cube counting", () => {
     expect(findColumnAblationViolations(structure)).toContainEqual(
       { type: "remove-column", x: 0, y: 0 },
     );
-    // Target 3 has count 3; every other validator check passes, so this
-    // isolates the ablation checks as the reason for rejection. The
+    // Target 3 has count 3; apart from floating-band and cube-count-band
+    // (this handmade figure has no floating cube and is below the
+    // band-3 size range, so it is not a band-3 figure), the
+    // ablation checks are the reason for rejection. The
     // occluded column's top cube is also individually removable without
     // changing the picture, so single-cube ablation fires too.
     const validation = validateCubeCountingQuestion(
@@ -172,7 +200,7 @@ describe("cube counting", () => {
     );
     expect(validation.passed).toBe(false);
     expect(validation.checks.filter(({ passed }) => !passed).map(({ id }) => id).sort())
-      .toEqual(["no-hidden-column-ablation", "no-hidden-cube-ablation"]);
+      .toEqual(["cube-count-band", "floating-band", "no-hidden-column-ablation", "no-hidden-cube-ablation"]);
   });
 
   it("rejects a figure where a hidden column can be added inside the footprint", () => {
@@ -336,9 +364,29 @@ describe("cube counting", () => {
       expect(questions).toHaveLength(3);
       expect(new Set(questions.map(({ prompt }) => prompt.figure.id)).size).toBe(1);
       const first = questions[0]!;
-      expect(Number(first.metadata.footprintDensity)).toBeLessThanOrEqual(0.9);
-      expect(Number(first.metadata.footprintColumns)).toBeLessThan(Number(first.metadata.footprintBoundingArea));
-      expect(Number(first.metadata.distinctColumnHeights)).toBeGreaterThanOrEqual(2);
+      const band = ((index % 5) + 1) as 1 | 2 | 3 | 4 | 5;
+      const components = first.metadata.difficultyComponents as {
+        structureKind: string;
+        cubeCount: number;
+      };
+      // Cube count inside the band range at every band.
+      expect(components.cubeCount)
+        .toBeGreaterThanOrEqual(CUBE_DIFFICULTY_SPECS[band].targetCubeRange[0]);
+      expect(components.cubeCount)
+        .toBeLessThanOrEqual(CUBE_DIFFICULTY_SPECS[band].targetCubeRange[1]);
+      if (band === 1 && components.structureKind === "compact-block") {
+        // Simple whole-block introductory figure: full rectangular
+        // footprint, possibly a single flat layer.
+        expect(Number(first.metadata.footprintDensity)).toBe(1);
+        expect(Number(first.metadata.footprintColumns))
+          .toBe(Number(first.metadata.footprintBoundingArea));
+      } else {
+        expect(components.structureKind).toBe("tree-footprint");
+        expect(Number(first.metadata.footprintDensity)).toBeLessThanOrEqual(0.9);
+        expect(Number(first.metadata.footprintColumns))
+          .toBeLessThan(Number(first.metadata.footprintBoundingArea));
+        expect(Number(first.metadata.distinctColumnHeights)).toBeGreaterThanOrEqual(2);
+      }
       for (const question of questions) {
         const validation = validateCubeCountingQuestion(question);
         expect(validation.passed).toBe(true);
@@ -354,11 +402,118 @@ describe("cube counting", () => {
     const medianRate = medianIsAnswer / questionTotal;
     expect(medianRate).toBeLessThanOrEqual(0.3);
     expect(medianRate).toBeGreaterThanOrEqual(0.05);
-  }, 60_000);
+  }, 180_000); // larger band-4/5 figures (up to the 32-cube cap) generate slower
 
   it("builds one Three.js instance per voxel", () => {
     const structure = new VoxelStructure([{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }]);
     using render = createVoxelInstancedRender(structure.centers());
     expect(render.mesh.count).toBe(2);
+  });
+
+  it("meets the band difficulty contract across distributions", () => {
+    // Batch-5 distribution assertions (50 figures per band): cube
+    // count medians rising by band toward the hard cap of 32 cubes
+    // (owner decision 2026-12-30; max must never exceed 32),
+    // structural components (floating,
+    // hidden essential, depth) rising with band, compact blocks only
+    // at band 1, asked N shifting down with band, median choice
+    // never the systematic answer, and 0 never a choice.
+    interface BandStats {
+      sizeMedian: number;
+      floatingMean: number;
+      hiddenMean: number;
+      depthMean: number;
+      targetMean: number;
+      compactCount: number;
+    }
+    const stats = new Map<number, BandStats>();
+    let questionTotal = 0;
+    let medianIsAnswer = 0;
+    for (const band of [1, 2, 3, 4, 5] as const) {
+      const spec = CUBE_DIFFICULTY_SPECS[band];
+      const sizes: number[] = [];
+      let floatingTotal = 0;
+      let hiddenTotal = 0;
+      let depthTotal = 0;
+      let targetTotal = 0;
+      let targetCount = 0;
+      let compactCount = 0;
+      for (let index = 0; index < 50; index += 1) {
+        const questions = generateCubeCountingSet(`cube-band-${band}-${index}`, band);
+        const components = questions[0]!.metadata.difficultyComponents as {
+          cubeCount: number;
+          floatingCount: number;
+          hiddenEssentialCount: number;
+          depthLayers: number;
+          structureKind: string;
+          downgradedFrom: unknown;
+        };
+        expect(components.cubeCount).toBeGreaterThanOrEqual(spec.targetCubeRange[0]);
+        expect(components.cubeCount).toBeLessThanOrEqual(spec.targetCubeRange[1]);
+        expect(components.cubeCount).toBeLessThanOrEqual(32);
+        expect(components.hiddenEssentialCount)
+          .toBeGreaterThanOrEqual(spec.hiddenEssentialRange[0]);
+        expect(components.hiddenEssentialCount)
+          .toBeLessThanOrEqual(spec.hiddenEssentialRange[1]);
+        expect(components.depthLayers).toBeGreaterThanOrEqual(spec.depthLayersRange[0]);
+        expect(components.depthLayers).toBeLessThanOrEqual(spec.depthLayersRange[1]);
+        expect(components.downgradedFrom).toBeNull();
+        sizes.push(components.cubeCount);
+        floatingTotal += components.floatingCount;
+        hiddenTotal += components.hiddenEssentialCount;
+        depthTotal += components.depthLayers;
+        if (components.structureKind === "compact-block") compactCount += 1;
+        for (const question of questions) {
+          targetTotal += question.prompt.targetPaintedFaces;
+          targetCount += 1;
+          questionTotal += 1;
+          expect(question.choices).not.toContain(0);
+          const sorted = [...question.choices].sort((a, b) => a - b);
+          if (sorted[2] === question.choices[question.correctChoiceIndex]) {
+            medianIsAnswer += 1;
+          }
+        }
+      }
+      sizes.sort((a, b) => a - b);
+      stats.set(band, {
+        sizeMedian: sizes[Math.floor(sizes.length / 2)]!,
+        floatingMean: floatingTotal / 50,
+        hiddenMean: hiddenTotal / 50,
+        depthMean: depthTotal / 50,
+        targetMean: targetTotal / targetCount,
+        compactCount,
+      });
+    }
+    const medians = [1, 2, 3, 4, 5].map((band) => stats.get(band)!.sizeMedian);
+    for (let index = 1; index < medians.length; index += 1) {
+      expect(medians[index]!).toBeGreaterThanOrEqual(medians[index - 1]!);
+    }
+    expect(stats.get(5)!.sizeMedian).toBeLessThanOrEqual(32);
+    expect(stats.get(5)!.sizeMedian).toBeGreaterThanOrEqual(20);
+    expect(stats.get(1)!.compactCount).toBeGreaterThan(0);
+    for (const band of [2, 3, 4, 5]) {
+      expect(stats.get(band)!.compactCount).toBe(0);
+    }
+    expect(stats.get(5)!.floatingMean).toBeGreaterThan(stats.get(3)!.floatingMean);
+    expect(stats.get(3)!.floatingMean).toBeGreaterThan(stats.get(1)!.floatingMean);
+    expect(stats.get(5)!.hiddenMean).toBeGreaterThan(stats.get(1)!.hiddenMean + 1);
+    expect(stats.get(5)!.depthMean).toBeGreaterThan(stats.get(1)!.depthMean);
+    expect(stats.get(5)!.targetMean).toBeLessThan(stats.get(1)!.targetMean);
+    expect(medianIsAnswer / questionTotal).toBeLessThanOrEqual(0.4);
+  }, 60_000);
+
+  it("rejects a compact block above band 1 and a relabelled band", () => {
+    const [question] = generateCubeCountingSet("cube-band-negative", 1);
+    const relabelled: CubeCountingQuestion = {
+      ...question!,
+      difficulty: { ...question!.difficulty, band: 5 },
+    };
+    const validation = validateCubeCountingQuestion(relabelled);
+    expect(validation.passed).toBe(false);
+    expect(validation.checks.find(({ id }) => id === "cube-count-band")?.passed)
+      .toBe(false);
+    expect(validation.checks.find(
+      ({ id }) => id === "difficulty-components-consistent",
+    )?.passed).toBe(false);
   });
 });

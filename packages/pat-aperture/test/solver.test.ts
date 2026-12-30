@@ -275,9 +275,17 @@ describe("independent solver on generated questions", () => {
 
   it("generated distractors never contain a principal projection", async () => {
     const generator = await createApertureGenerator();
-    for (let index = 0; index < 40; index += 1) {
+    // Batch-5 hard difficulty floors reject a few percent of seeds;
+    // retry with the next seed, as batch generation does.
+    for (let index = 0, accepted = 0; accepted < 40 && index < 80; index += 1) {
       const band = ((index % 5) + 1) as 1 | 2 | 3 | 4 | 5;
-      const question = generator.generate(`solver-clean-${index}`, band);
+      let question;
+      try {
+        question = generator.generate(`solver-clean-${index}`, band);
+      } catch {
+        continue;
+      }
+      accepted += 1;
       const solution = await solveAperture(solverInput(question));
       expect(solution.exactMatchIndices, `seed solver-clean-${index}`)
         .toEqual([question.correctChoiceIndex]);

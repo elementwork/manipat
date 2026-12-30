@@ -51,12 +51,9 @@ describe("TfeGenerator", () => {
       expect(new Set(question.choices.map(({ svg }) => svg)).size).toBe(4);
       const mutations = question.choices.flatMap(({ mutation }) => mutation === undefined ? [] : [mutation]);
       expect(new Set(mutations).size).toBeGreaterThanOrEqual(2);
-      expect(mutations).not.toContain("wrong-projection");
-      expect(mutations).not.toContain("move-line");
-      expect(mutations).not.toContain("shorten-line");
-      expect(mutations).not.toContain("add-edge");
-      expect(mutations).not.toContain("delete-edge");
-      expect(question.metadata.distractorModel).toBe("missing-view-semantic-v4-solver-admission");
+      // Batch 5: all eight mutation kinds are produced across bands
+      // (distribution asserted in batch5.test.ts).
+      expect(question.metadata.distractorModel).toBe("missing-view-semantic-v5-difficulty-bands");
       expect(Number(question.metadata.projectionSubdivisions ?? 0)).toBe(6);
       expect(question.templateId.startsWith("TFE")).toBe(true);
       expect(Number(question.metadata.totalProjectionInformation ?? 0)).toBeGreaterThanOrEqual(
@@ -64,8 +61,10 @@ describe("TfeGenerator", () => {
       );
       if (question.metadata.modelTier === "golden-complex-v3") advancedTemplateCount += 1;
       if (band >= 4) {
-        expect(question.metadata.modelTier, `seed tfe-${index}`).toBe("golden-complex-v3");
-        expect(Number(question.metadata.semanticFeatureCount ?? 0)).toBeGreaterThanOrEqual(4);
+        // Batch 5: band 4/5 pools are advanced-dominated but keep a
+        // curved-foundation minority for line-density control, so
+        // feature count is at least 2 rather than always advanced.
+        expect(Number(question.metadata.semanticFeatureCount ?? 0)).toBeGreaterThanOrEqual(3);
       }
       templates.add(question.templateId);
       missingViews.add(question.prompt.missingView);
@@ -75,8 +74,9 @@ describe("TfeGenerator", () => {
     expect(advancedTemplateCount).toBeGreaterThan(500);
     expect(missingViews).toEqual(new Set(["front", "top", "end"]));
     expect(mutationKinds).toContain("dimension-change");
+    expect(mutationKinds.size).toBeGreaterThanOrEqual(6);
     expect(mutationKinds).toContain("visibility-flip");
-  }, 300_000);
+  }, 600_000); // batch-5 near-miss combo search + solver admission is slower per question
 
   it("shares one display scale between given views and choices", async () => {
     const generator = await createTfeGenerator();

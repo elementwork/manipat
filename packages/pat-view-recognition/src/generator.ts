@@ -17,10 +17,17 @@ import {
   type ProjectionFrame,
 } from "@manipat/geometry";
 import { TFE_ADVANCED_TEMPLATES, TFE_TEMPLATES } from "@manipat/object-generator";
+import {
+  TFE_DIFFICULTY_SPECS,
+  tfeViewLineMetrics,
+  type TfeDifficultyBand,
+  type TfeDifficultyComponents,
+} from "./difficulty.js";
 import { generateTfeDistractorsWithStats } from "./distractors.js";
 import { TFE_DISPLAY_SCALE, renderTfeView, sharedTfeViewBox } from "./render.js";
 import type {
   TfeChoice,
+  TfeDistractorMutation,
   TfeDiagram,
   TfeQuestion,
   TfeViewName,
@@ -139,39 +146,91 @@ export interface TfeGenerationStats {
 const information = (view: OrthographicView): number => view.visible.length + view.hidden.length;
 
 /**
- * Template pools by band (batch 4 vocabulary distribution). The
- * foundation pool has 10 templates, 4 of them curved/slanted
- * (cylinder boss, through-hole, wedge, rounded edge); the advanced pool
- * has 14, of which 7 carry a cylinder boss or through-hole and the rest
- * include wedge/rounded-edge composites. Expected cylinder-feature
- * share of emitted questions is therefore about 20% at d1 (40%
- * curved/slanted including wedge and rounded edge), 38% at d2, 42% at
- * d3 and 50% at d4/d5 (before rejection sampling), so the
- * curved vocabulary is present at every band and dominant at the top.
+ * Template metadata for pool weighting (batch 5): feature count
+ * (provenance operations beyond the base) and cylinder vocabulary per
+ * template, measured from the object-generator banks. The emitted
+ * question records its actual feature count/kinds from provenance;
+ * this table only shapes the sampling distribution. Unknown templates
+ * default to 2 features, no cylinder.
  */
-const templatePoolFor = (difficulty: 1 | 2 | 3 | 4 | 5) => {
-  switch (difficulty) {
-    case 1:
-      return TFE_TEMPLATES;
-    case 2:
-      return [...TFE_TEMPLATES, ...TFE_ADVANCED_TEMPLATES];
-    case 3:
-      return [...TFE_ADVANCED_TEMPLATES, ...TFE_ADVANCED_TEMPLATES, ...TFE_TEMPLATES];
-    case 4:
-    case 5:
-      return TFE_ADVANCED_TEMPLATES;
-    default:
-      return difficulty satisfies never;
-  }
+export const TFE_TEMPLATE_METADATA: Readonly<
+  Record<string, { readonly featureCount: number; readonly cylinder: boolean }>
+> = {
+  "TFE01-stepped-corner": { featureCount: 2, cylinder: false },
+  "TFE02-top-front-pocket": { featureCount: 1, cylinder: false },
+  "TFE03-bridge": { featureCount: 2, cylinder: false },
+  "TFE04-terrace": { featureCount: 2, cylinder: false },
+  "TFE05-corner-notch": { featureCount: 1, cylinder: false },
+  "TFE06-crossing-ribs": { featureCount: 2, cylinder: false },
+  "TFE15-cylinder-boss-block": { featureCount: 2, cylinder: true },
+  "TFE16-through-hole-block": { featureCount: 2, cylinder: true },
+  "TFE17-wedge-block": { featureCount: 2, cylinder: false },
+  "TFE18-rounded-edge-block": { featureCount: 2, cylinder: false },
+  "TFE07-gabled-pocket-rib": { featureCount: 3, cylinder: false },
+  "TFE08-chamfered-dual-recess": { featureCount: 3, cylinder: false },
+  "TFE09-stepped-undercut-bridge": { featureCount: 4, cylinder: false },
+  "TFE10-asymmetric-saddle": { featureCount: 3, cylinder: false },
+  "TFE11-tapered-tower-slot": { featureCount: 3, cylinder: false },
+  "TFE12-crossed-ribs-dual-pocket": { featureCount: 4, cylinder: false },
+  "TFE13-bore-and-step": { featureCount: 3, cylinder: true },
+  "TFE14-roof-channel-tower": { featureCount: 3, cylinder: false },
+  "TFE19-diagonal-plate-hole-boss": { featureCount: 3, cylinder: true },
+  "TFE20-wedge-hole-boss-plate": { featureCount: 3, cylinder: true },
+  "TFE21-rounded-edge-boss-pocket": { featureCount: 3, cylinder: true },
+  "TFE22-horizontal-boss-hole-block": { featureCount: 3, cylinder: true },
+  "TFE23-axial-hole-wedge-block": { featureCount: 3, cylinder: true },
+  "TFE24-rounded-wedge-hole-block": { featureCount: 3, cylinder: true },
 };
 
-const minimumInformationFor = (difficulty: 1 | 2 | 3 | 4 | 5): number => ({
-  1: 4,
-  2: 6,
-  3: 7,
-  4: 8,
-  5: 9,
-})[difficulty];
+/** Foundation templates with curved/slanted vocabulary (batch 4). */
+const CURVED_FOUNDATION_IDS = new Set([
+  "TFE15-cylinder-boss-block",
+  "TFE16-through-hole-block",
+  "TFE17-wedge-block",
+  "TFE18-rounded-edge-block",
+]);
+
+type TfeTemplate = typeof TFE_TEMPLATES[number];
+
+/**
+ * Weighted template pool for a band (repetitions = weight): family
+ * weight (foundation / curved foundation / advanced) × cylinder
+ * multiplier × feature-count weight, all from difficulty.ts. Feature
+ * count and cylinder share therefore rise with band, band 5 keeps a
+ * curved-foundation minority so logical line density stays controlled,
+ * and band 4 vs 5 differ in cylinder multiplier and family mix as well
+ * as in perturbation/mutation targets.
+ */
+export const tfeTemplatePoolFor = (
+  difficulty: TfeDifficultyBand,
+): readonly TfeTemplate[] => {
+  const spec = TFE_DIFFICULTY_SPECS[difficulty];
+  const weighted = (
+    templates: readonly TfeTemplate[],
+    familyWeight: number,
+  ): TfeTemplate[] => templates.flatMap((template) => {
+    const metadata = TFE_TEMPLATE_METADATA[template.id]
+      ?? { featureCount: 2, cylinder: false };
+    const featureWeight = spec.featureCountWeights[
+      Math.min(metadata.featureCount, 4) - 1
+    ] ?? 0;
+    const repetitions = familyWeight
+      * (metadata.cylinder ? spec.cylinderMultiplier : 1)
+      * featureWeight;
+    return Array.from({ length: repetitions }, () => template);
+  });
+  return [
+    ...weighted(
+      TFE_TEMPLATES.filter(({ id }) => !CURVED_FOUNDATION_IDS.has(id)),
+      spec.foundationWeight,
+    ),
+    ...weighted(
+      TFE_TEMPLATES.filter(({ id }) => CURVED_FOUNDATION_IDS.has(id)),
+      spec.curvedFoundationWeight,
+    ),
+    ...weighted(TFE_ADVANCED_TEMPLATES, spec.advancedWeight),
+  ];
+};
 
 export class TfeGenerator {
   readonly #kernel: GeometryKernel;
@@ -228,7 +287,8 @@ export class TfeGenerator {
     onTemplatePicked: (templateId: string) => void,
   ): TfeQuestion {
     const random = createRandomSource(seed);
-    const objectTemplate = random.fork("template").pick(templatePoolFor(difficulty));
+    const spec = TFE_DIFFICULTY_SPECS[difficulty];
+    const objectTemplate = random.fork("template").pick(tfeTemplatePoolFor(difficulty));
     onTemplatePicked(objectTemplate.id);
     const generated = objectTemplate.instantiate({
       kernel: this.#kernel,
@@ -248,12 +308,52 @@ export class TfeGenerator {
         visibilityRule: "midpoint",
       }),
     ])) as Record<TfeViewName, OrthographicView>;
-    const minimumSegments = minimumInformationFor(difficulty);
-    const eligibleMissingViews = VIEW_NAMES.filter((name) => information(views[name]) >= minimumSegments);
-    const rankedViews = [...VIEW_NAMES].sort((a, b) => information(views[b]) - information(views[a]));
-    const missingPool = eligibleMissingViews.length > 0 ? eligibleMissingViews : rankedViews.slice(0, 1);
-    const missingView = random.fork("missing-view").pick(missingPool);
+    // Missing-view selection (batch 5): score each view against the
+    // band's logical-line and hidden-ratio targets, with a strong
+    // hidden-line bonus at band 1 (a band-1 question must still test
+    // dashed lines) and enough jitter to keep the missing direction
+    // balanced across front/top/end. Whether the chosen view actually
+    // lands in both target ranges is recorded in difficultyComponents
+    // (`missingViewTargetMet`) — never a silent fallback to an
+    // off-target view. Atomic segment count is not used: it is not
+    // comparable across drawings (difficulty.ts).
+    const viewMetrics = Object.fromEntries(VIEW_NAMES.map((name) => [
+      name,
+      tfeViewLineMetrics(views[name]),
+    ])) as Record<TfeViewName, ReturnType<typeof tfeViewLineMetrics>>;
+    const missingRandom = random.fork("missing-view");
+    const rangeDistance = (value: number, range: readonly [number, number]): number =>
+      value < range[0] ? range[0] - value : value > range[1] ? value - range[1] : 0;
+    const hiddenBonus = difficulty === 1 ? 2.6 : difficulty === 2 ? 1.4 : 0.8;
+    // Direction prior offsetting measured view-statistic bias (the end
+    // view carries hidden lines far more often at band 1, the top view
+    // scores lowest at band 4), so the missing direction stays roughly
+    // balanced across front/top/end instead of collapsing to one view.
+    const directionBias: Record<TfeViewName, number> = {
+      1: { front: 0.2, top: 0.9, end: -0.3 },
+      2: { front: 0, top: 0.1, end: 0 },
+      3: { front: 0, top: 0.1, end: 0 },
+      4: { front: 0, top: 0.5, end: 0 },
+      5: { front: 0, top: 0.5, end: 0 },
+    }[difficulty];
+    const scoredViews = VIEW_NAMES.map((name) => {
+      const metrics = viewMetrics[name];
+      const aboveRange = Math.max(0, metrics.logicalTotal - spec.logicalLineRange[1]);
+      const score = -rangeDistance(metrics.logicalTotal, spec.logicalLineRange) * 0.7
+        - aboveRange * 1.3
+        - rangeDistance(metrics.hiddenLineRatio, spec.hiddenLineRatioRange) * 4
+        + (metrics.atomicHidden >= 1 ? hiddenBonus : 0)
+        + directionBias[name]
+        + missingRandom.float(0, 3.2);
+      return { name, score };
+    }).sort((a, b) => b.score - a.score);
+    const missingView = scoredViews[0]!.name;
     const correct = views[missingView];
+    const correctMetrics = viewMetrics[missingView];
+    const missingViewTargetMet =
+      rangeDistance(correctMetrics.logicalTotal, spec.logicalLineRange) === 0
+      && rangeDistance(correctMetrics.hiddenLineRatio, spec.hiddenLineRatioRange) === 0
+      && correctMetrics.atomicHidden >= 1;
     const givenNames = VIEW_NAMES.filter((name) => name !== missingView);
     // Distractor admission (batch 2): only candidates the independent
     // solver proves inconsistent with these given views are emitted.
@@ -261,10 +361,23 @@ export class TfeGenerator {
       generateTfeDistractorsWithStats(correct, {
         givenViews: givenNames.map((name) => ({ name, view: views[name] })),
         missingView,
+      }, {
+        difficulty,
+        random: random.fork("distractors"),
       });
     const rawChoices = random.fork("choice-order").shuffle([
-      { view: correct },
-      ...distractors,
+      {
+        view: correct,
+        mutation: null as TfeDistractorMutation | null,
+        perturbationPct: null as number | null,
+        lineCountDiff: null as number | null,
+      },
+      ...distractors.map((distractor) => ({
+        view: distractor.view,
+        mutation: distractor.mutation as TfeDistractorMutation | null,
+        perturbationPct: distractor.perturbationPct,
+        lineCountDiff: distractor.lineCountDiff as number | null,
+      })),
     ]);
     // One shared viewBox for given views and choices together: a single
     // model-unit-to-display scale for the whole question, so dimensional
@@ -280,7 +393,9 @@ export class TfeGenerator {
         view: choice.view,
         svg: renderTfeView(choice.view, viewBox, `Choice ${String.fromCharCode(65 + index)}`),
       };
-      return "mutation" in choice ? { ...common, mutation: choice.mutation } : common;
+      return choice.mutation === null || choice.mutation === undefined
+        ? common
+        : { ...common, mutation: choice.mutation };
     });
     const givenViews: TfeDiagram[] = givenNames.map((name) => ({
       name,
@@ -293,8 +408,65 @@ export class TfeGenerator {
     );
     const totalInformation = VIEW_NAMES.reduce((sum, name) => sum + information(views[name]), 0);
     const semanticFeatureCount = generated.provenance.length;
+    const featureCount = Math.max(1, semanticFeatureCount - 1);
     const featureKinds = tfeFeatureKinds(generated.recipe.operations);
     const isAdvanced = TFE_ADVANCED_TEMPLATES.some(({ id }) => id === objectTemplate.id);
+    const cylinder = hasCylinderFeature(featureKinds);
+    const frequencyMax = (values: readonly number[]): number => {
+      const counts = new Map<string, number>();
+      for (const value of values) {
+        const key = value.toFixed(2);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      return Math.max(...counts.values());
+    };
+    const difficultyComponents: TfeDifficultyComponents = {
+      band: difficulty,
+      featureCount,
+      hasCylinderFeature: cylinder,
+      perturbationBandPct: spec.perturbationPctRange,
+      mutationKinds: rawChoices.map(({ mutation }) => mutation),
+      mutationPerturbationPcts: rawChoices.map(({ perturbationPct }) => perturbationPct),
+      logicalLineCount: correctMetrics.logicalTotal,
+      logicalVisibleLines: correctMetrics.logicalVisible,
+      logicalHiddenLines: correctMetrics.logicalHidden,
+      atomicLineCount: correctMetrics.atomicTotal,
+      hiddenLineRatio: correctMetrics.hiddenLineRatio,
+      logicalLineRange: spec.logicalLineRange,
+      hiddenLineRatioRange: spec.hiddenLineRatioRange,
+      lineCountDiffs: rawChoices.map(({ lineCountDiff }) => lineCountDiff),
+      missingView,
+      missingViewTargetMet,
+      dimensionDistractorCount: rawChoices.filter(
+        ({ mutation }) => mutation === "dimension-change",
+      ).length,
+      sizeFrequencyMax: Math.max(
+        frequencyMax(rawChoices.map(({ view }) =>
+          view.bounds.max[0] - view.bounds.min[0])),
+        frequencyMax(rawChoices.map(({ view }) =>
+          view.bounds.max[1] - view.bounds.min[1])),
+      ),
+      lineCountFrequencyMax: frequencyMax(
+        rawChoices.map(({ lineCountDiff }) =>
+          correctMetrics.logicalTotal + (lineCountDiff ?? 0)),
+      ),
+    };
+    const perturbationValues = rawChoices
+      .map(({ perturbationPct }) => perturbationPct)
+      .filter((value): value is number => value !== null)
+      .sort((a, b) => a - b);
+    const medianPerturbationPct = perturbationValues.length === 0
+      ? spec.perturbationPctRange[0]
+      : perturbationValues[Math.floor(perturbationValues.length / 2)]!;
+    // Difficulty from comparable components (batch 5): feature count,
+    // logical lines, hidden share, cylinder vocabulary and mutation
+    // subtlety — not atomic segment counts.
+    const difficultyRaw = difficulty * 8
+      + featureCount * 2
+      + correctMetrics.logicalTotal * 0.9
+      + correctMetrics.hiddenLineRatio * 12
+      + (cylinder ? 3 : 0)
+      + Math.max(0, 20 - medianPerturbationPct) * 0.4;
     const base: TfeQuestion = {
       id: `tfe-${fingerprint64(`${recipeFingerprint}:${missingView}`)}`,
       engineVersion: "0.1.0",
@@ -323,22 +495,20 @@ export class TfeGenerator {
           choice.mutation === undefined ? [] : [[String(index), choice.mutation]])),
       },
       difficulty: {
-        raw: difficulty * 10
-          + correct.visible.length
-          + correct.hidden.length * 1.5
-          + semanticFeatureCount * 0.75,
-        normalized: Math.min(1, (
-          difficulty * 10
-          + correct.visible.length
-          + correct.hidden.length * 1.5
-          + semanticFeatureCount * 0.75
-        ) / 75),
+        raw: difficultyRaw,
+        normalized: Math.min(1, difficultyRaw / 85),
         band: difficulty,
         components: {
           visibleLines: correct.visible.length,
           hiddenLines: correct.hidden.length,
           requestedBand: difficulty,
           semanticFeatureCount,
+          featureCount,
+          logicalLineCount: correctMetrics.logicalTotal,
+          logicalHiddenLines: correctMetrics.logicalHidden,
+          hiddenLineRatioPct: correctMetrics.hiddenLineRatio * 100,
+          medianPerturbationPct,
+          hasCylinderFeature: cylinder ? 1 : 0,
           totalProjectionInformation: totalInformation,
           curvedFeatureCount: featureKinds.filter((kind) =>
             kind === "cylinder-boss"
@@ -360,13 +530,16 @@ export class TfeGenerator {
             : "tfe-orthogonal-v2",
         modelTier: isAdvanced ? "golden-complex-v3" : "foundation-v2",
         semanticFeatureCount,
+        featureCount,
         featureKinds,
-        hasCylinderFeature: hasCylinderFeature(featureKinds),
+        hasCylinderFeature: cylinder,
         distractorAdmission,
         targetInformation: information(correct),
         totalProjectionInformation: totalInformation,
         projectionSubdivisions: TFE_SUBDIVISIONS,
-        distractorModel: "missing-view-semantic-v4-solver-admission",
+        distractorModel: "missing-view-semantic-v5-difficulty-bands",
+        // Batch-5 difficulty contract record (see difficulty.ts).
+        difficultyComponents,
         // Shared display-scale contract: identical viewBox on given views
         // and choices, 1 SVG unit = 1 model unit (see render.ts).
         displayScale: TFE_DISPLAY_SCALE,
@@ -375,7 +548,11 @@ export class TfeGenerator {
     };
     const validation = validateTfeQuestion(base);
     if (!validation.passed) {
-      throw new Error(`Rejected TFE question: ${validation.checks.filter(({ passed }) => !passed).map(({ id }) => id).join(", ")}`);
+      const failures = validation.checks.filter(({ passed }) => !passed);
+      throw new Error(
+        `Rejected TFE question: ${failures.map(({ id }) => id).join(", ")} `
+        + failures.map(({ id, details }) => `${id}=${JSON.stringify(details)}`).join(" "),
+      );
     }
     return { ...base, validation: { passed: true, checks: validation.checks } };
   }

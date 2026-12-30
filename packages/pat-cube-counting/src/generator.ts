@@ -6,7 +6,14 @@ import {
   type RandomSource,
 } from "@manipat/core";
 import { passesAblation } from "./ablation.js";
-import { renderVoxelStructure, visibleVoxelFaces } from "./render.js";
+import {
+  CUBE_DIFFICULTY_SPECS,
+  cubeStructureMetrics,
+  type CubeDifficultyBand,
+  type CubeDifficultySpec,
+  type CubeStructureMetrics,
+} from "./difficulty.js";
+import { renderVoxelStructure, visibleVoxelCubeKeys, visibleVoxelFaceRefs } from "./render.js";
 import { solveCubeStructure, type CubeCountSolution } from "./solver.js";
 import type { CubeCountingFigure, CubeCountingQuestion } from "./types.js";
 import { validateCubeCountingQuestion } from "./validator.js";
@@ -46,6 +53,7 @@ const connectedFootprint = (
   random: RandomSource,
   side: number,
   targetColumns: number,
+  growthBias: number,
 ): readonly ColumnCoordinate[] => {
   const columns = new Map<string, ColumnCoordinate>();
   const startOptions: ColumnCoordinate[] = [];
@@ -87,7 +95,7 @@ const connectedFootprint = (
     if (candidates.length === 0) break;
     // Weighted pick favouring back cells; deterministic via the forked RNG.
     const local = random.fork(`footprint-${step}`);
-    const weights = candidates.map(({ x, y }) => Math.exp(-0.3 * (x + y)));
+    const weights = candidates.map(({ x, y }) => Math.exp(-growthBias * (x + y)));
     let draw = local.float(0, weights.reduce((sum, weight) => sum + weight, 0));
     let picked = candidates[candidates.length - 1] as ColumnCoordinate;
     for (let index = 0; index < candidates.length; index += 1) {
@@ -105,33 +113,34 @@ const connectedFootprint = (
 
 /**
  * Build a sparse, connected DAT-style cube assembly with short runs and
- * towers. Difficulty semantics are unchanged (column-count range, maximum
- * height, tower budget proportion); the layout grid is two cells wider per
- * side than the original so the same column count stays sparse enough for
- * the ablation constraint. Tower columns are chosen preferentially at the
- * back, and a column's height is capped by its diagonal back neighbour:
- * a front column taller than its back neighbour by any amount fully
- * occludes that neighbour. Non-tower columns stay at height 1, and
- * towers are never side-adjacent: an elevated cube whose only side
- * neighbours are absent (or a floating arm anchored on it) cannot
- * survive deletion of its support column, which keeps occluded support
- * cubes structurally necessary under floating-cube rules.
+ * towers, sized by the band spec (difficulty.ts): column range, layout
+ * side, growth bias, maximum height, and tower budget all come from
+ * the table, so total cube count rises with band toward the hard cap
+ * of 32 cubes (owner decision 2026-12-30) while structural
+ * components carry the difficulty (Research §9.4).
+ * Tower columns are chosen preferentially at the back, and a column's
+ * height is capped by its diagonal back neighbour: a front column
+ * taller than its back neighbour by any amount fully occludes that
+ * neighbour. Non-tower columns stay at height 1, and towers are never
+ * side-adjacent: an elevated cube whose only side neighbours are
+ * absent (or a floating arm anchored on it) cannot survive deletion
+ * of its support column, which keeps occluded support cubes
+ * structurally necessary under floating-cube rules.
  */
-const buildStructure = (seed: string, difficulty: 1 | 2 | 3 | 4 | 5): VoxelStructure => {
+const buildStructure = (seed: string, spec: CubeDifficultySpec): VoxelStructure => {
   const random = createRandomSource(seed);
-  const side = difficulty >= 4 ? 7 : 6;
-  // Column range scaled back from the pre-floating generator (which
-  // reached a median of ~32 cubes at difficulty 5, far beyond real
-  // item scale): floating cubes and hidden-support reasoning now carry
-  // the difficulty instead of sheer cube count (Research §9.4).
-  const minimumColumns = 5 + difficulty;
-  const maximumColumns = Math.min(side * side - 3, 8 + difficulty);
-  const targetColumns = random.fork("column-count").int(minimumColumns, maximumColumns);
-  const footprint = connectedFootprint(random.fork("footprint"), side, targetColumns);
+  const targetColumns = random.fork("column-count")
+    .int(spec.columnRange[0], spec.columnRange[1]);
+  const footprint = connectedFootprint(
+    random.fork("footprint"),
+    spec.side,
+    targetColumns,
+    spec.growthBias,
+  );
   const structure = new VoxelStructure();
 
-  const maximumHeight = difficulty <= 1 ? 2 : 3;
-  const towerBudget = Math.max(2, Math.round(footprint.length * (0.18 + difficulty * 0.03)));
+  const maximumHeight = spec.maximumHeight;
+  const towerBudget = Math.max(1, Math.round(footprint.length * spec.towerBudgetRatio));
   const towerKeys = new Set<string>();
   const towerCandidates = footprint
     .map((column) => ({
@@ -153,7 +162,13 @@ const buildStructure = (seed: string, difficulty: 1 | 2 | 3 | 4 | 5): VoxelStruc
       ? heights.get(columnKey({ x: column.x - 1, y: column.y - 1 }))
       : undefined;
     const cap = backHeight === undefined ? maximumHeight : Math.min(maximumHeight, backHeight);
-    const height = towerKeys.has(columnKey(column)) ? cap : 1;
+    // Tower height varies below the cap so total cube count spreads
+    // across the band range instead of clustering at one size.
+    const desiredHeight = maximumHeight > 2
+      && random.fork(`tower-height-${column.x}-${column.y}`).chance(0.35)
+      ? maximumHeight - 1
+      : maximumHeight;
+    const height = towerKeys.has(columnKey(column)) ? Math.min(cap, desiredHeight) : 1;
     heights.set(columnKey(column), height);
     for (let z = 0; z < height; z += 1) structure.add(column.x, column.y, z);
   }
@@ -174,10 +189,11 @@ const buildStructure = (seed: string, difficulty: 1 | 2 | 3 | 4 | 5): VoxelStruc
  *   d4: 2
  *   d5: 2-3
  * Mean floating count therefore rises monotonically with difficulty
- * (0.5 / 1 / 1.5 / 2 / 2.5) while total cube count stays in the
- * existing range: difficulty comes from structure, not more cubes.
+ * (0.5 / 1 / 1.5 / 2 / 2.5) inside the spec's floatingRange, while
+ * total cube count falls back to the spec's targetCubeRange:
+ * difficulty comes from structure, not more cubes.
  */
-const desiredFloatingCount = (seed: string, difficulty: 1 | 2 | 3 | 4 | 5): number => {
+const desiredFloatingCount = (seed: string, difficulty: CubeDifficultyBand): number => {
   const random = createRandomSource(seed).fork("floating-count");
   switch (difficulty) {
     case 1: return random.int(0, 1);
@@ -198,7 +214,7 @@ const floatingReadable = (structure: VoxelStructure): boolean => {
   const floating = structure.floatingCubes();
   if (floating.length === 0) return true;
   const visibleByCube = new Map<string, { total: number; side: number }>();
-  for (const face of visibleVoxelFaces(structure)) {
+  for (const face of visibleVoxelFaceRefs(structure)) {
     const key = `${face.cube.x},${face.cube.y},${face.cube.z}`;
     const entry = visibleByCube.get(key) ?? { total: 0, side: 0 };
     entry.total += 1;
@@ -239,10 +255,11 @@ const floatingReadable = (structure: VoxelStructure): boolean => {
 const addFloatingCubes = (
   structure: VoxelStructure,
   seed: string,
-  difficulty: 1 | 2 | 3 | 4 | 5,
+  difficulty: CubeDifficultyBand,
+  spec: CubeDifficultySpec,
   target: number,
 ): boolean => {
-  const side = difficulty >= 4 ? 7 : 6;
+  const side = spec.side;
   const random = createRandomSource(seed).fork("floating-placement");
   for (let placed = 0; placed < target; placed += 1) {
     interface Candidate {
@@ -290,85 +307,146 @@ const addFloatingCubes = (
   return structure.floatingCount === target;
 };
 
-const footprintMetrics = (structure: VoxelStructure): {
-  readonly columnCount: number;
-  readonly boundingArea: number;
-  readonly density: number;
-  readonly distinctHeights: number;
-} => {
-  const heights = new Map<string, number>();
-  for (const { x, y, z } of structure.coordinates()) {
-    const key = `${x},${y}`;
-    heights.set(key, Math.max(heights.get(key) ?? 0, z + 1));
+/**
+ * Compact rectangular block (band 1 only): a full rectangular
+ * footprint of height 1 with up to two cells raised to height 2,
+ * raised cells biased toward the back so the raised cube's support
+ * can be the hidden essential cube. This is the simple whole-block
+ * introductory figure the old irregular-footprint rule made
+ * impossible; the validator allows it at band 1 and rejects it above.
+ * Patterns that fail ablation / category / choice feasibility are
+ * rejection-sampled like any other layout.
+ */
+const buildCompactBlock = (seed: string): VoxelStructure => {
+  const random = createRandomSource(seed);
+  const shapes = [[2, 2], [2, 2], [1, 4], [4, 1], [2, 3], [3, 2], [1, 5], [5, 1]] as const;
+  const [width, depth] = random.fork("compact-shape").pick(shapes);
+  const cells: ColumnCoordinate[] = [];
+  for (let y = 0; y < depth; y += 1) {
+    for (let x = 0; x < width; x += 1) cells.push({ x, y });
   }
-  const columns = [...heights.keys()].map((key) => {
-    const [x = 0, y = 0] = key.split(",").map(Number);
-    return { x, y };
-  });
-  const minX = Math.min(...columns.map(({ x }) => x));
-  const maxX = Math.max(...columns.map(({ x }) => x));
-  const minY = Math.min(...columns.map(({ y }) => y));
-  const maxY = Math.max(...columns.map(({ y }) => y));
-  const boundingArea = (maxX - minX + 1) * (maxY - minY + 1);
-  return {
-    columnCount: columns.length,
-    boundingArea,
-    density: columns.length / Math.max(1, boundingArea),
-    distinctHeights: new Set(heights.values()).size,
-  };
+  const raisedCount = random.fork("compact-raised-count").pick([0, 1, 1, 1, 2] as const);
+  const raised = new Set<string>();
+  const pool = [...cells];
+  for (let index = 0; index < raisedCount && pool.length > 0; index += 1) {
+    const weights = pool.map(({ x, y }) => Math.exp(-0.8 * (x + y)) + 0.15);
+    let draw = random.fork(`compact-raised-${index}`)
+      .float(0, weights.reduce((sum, weight) => sum + weight, 0));
+    let pickedIndex = pool.length - 1;
+    for (let candidate = 0; candidate < pool.length; candidate += 1) {
+      draw -= weights[candidate] as number;
+      if (draw <= 0) {
+        pickedIndex = candidate;
+        break;
+      }
+    }
+    const [picked] = pool.splice(pickedIndex, 1);
+    if (picked !== undefined) raised.add(columnKey(picked));
+  }
+  const structure = new VoxelStructure();
+  for (const cell of cells) {
+    structure.add(cell.x, cell.y, 0);
+    if (raised.has(columnKey(cell))) structure.add(cell.x, cell.y, 1);
+  }
+  return structure;
 };
 
-const examLikeStructure = (structure: VoxelStructure): boolean => {
-  const metrics = footprintMetrics(structure);
+const examLikeStructure = (
+  structure: VoxelStructure,
+  metrics: CubeStructureMetrics,
+  difficulty: CubeDifficultyBand,
+): boolean => {
+  // Band 1 may emit a compact rectangular block (full footprint,
+  // possibly a single flat layer); every other figure — and every
+  // figure above band 1 — needs the irregular footprint with a gap
+  // and height variation, so the silhouette cannot be read as a
+  // plain rectangular solid.
+  const compact = metrics.structureKind === "compact-block";
+  const footprintOk = difficulty === 1 && compact
+    ? true
+    : metrics.columnCount < metrics.boundingArea && metrics.footprintDensity <= 0.9;
+  const heightsOk = (difficulty === 1 && compact) || metrics.distinctHeights >= 2;
   return structure.isConnected()
     && structure.hasGroundCube()
     // Grounded / supported from below / side-attached floating.
     && structure.isSupported()
     && floatingReadable(structure)
-    && metrics.columnCount < metrics.boundingArea
-    && metrics.density <= 0.9
-    && metrics.distinctHeights >= 2;
+    && footprintOk
+    && heightsOk;
 };
 
+const inRange = (value: number, range: readonly [number, number]): boolean =>
+  value >= range[0] && value <= range[1];
+
 /**
- * Rejection-sample layouts until one is exam-like, has enough painted-face
- * categories, and passes column ablation. With the constructive constraints
- * in buildStructure the per-attempt pass rate is roughly 15% even at
- * difficulty 5 (expected ~7 attempts), so a 200-attempt cap makes failure
- * negligible (~0.85^200) while bounding worst-case work; ablation checking
- * early-exits on the first violation.
+ * Rejection-sample layouts until one meets the whole band contract:
+ * cube count, floating target, hidden-essential range, and depth
+ * range from the spec table, enough painted-face categories, choice
+ * feasibility, and ablation. Cheap metric checks run before the
+ * ablation scan. Exhausting the attempt cap throws — the generator
+ * never silently falls back to an easier figure or relabels the band.
  */
-const MAX_LAYOUT_ATTEMPTS = 200;
+// 600: band-5 figures now rise toward the 32-cube cap (owner decision
+// 2026-12-30), so the joint contract (count + floating + hidden-essential
+// + depth + ablation) accepts a smaller share of layouts.
+const MAX_LAYOUT_ATTEMPTS = 600;
 
 const acceptedStructure = (
   seed: string,
-  difficulty: 1 | 2 | 3 | 4 | 5,
+  difficulty: CubeDifficultyBand,
   minimumPaintCategories: number,
 ): {
   readonly structure: VoxelStructure;
   readonly solution: CubeCountSolution;
   readonly eligible: readonly (1 | 2 | 3 | 4 | 5)[];
   readonly attempts: number;
+  readonly floatingTarget: number;
+  readonly metrics: CubeStructureMetrics;
 } => {
+  const spec = CUBE_DIFFICULTY_SPECS[difficulty];
   const floatingTarget = desiredFloatingCount(seed, difficulty);
+  // Compact blocks are a band-1 family with no floating cube; the
+  // family is drawn once per figure so its share is measurable.
+  const compact = floatingTarget === 0
+    && createRandomSource(seed).fork("compact-block")
+      .chance(spec.compactBlockProbability);
   for (let attempt = 0; attempt < MAX_LAYOUT_ATTEMPTS; attempt += 1) {
-    const structure = buildStructure(`${seed}:layout-${attempt}`, difficulty);
-    if (!addFloatingCubes(structure, `${seed}:layout-${attempt}`, difficulty, floatingTarget)) {
+    const layoutSeed = `${seed}:layout-${attempt}`;
+    const structure = compact
+      ? buildCompactBlock(layoutSeed)
+      : buildStructure(layoutSeed, spec);
+    if (!compact
+      && !addFloatingCubes(structure, layoutSeed, difficulty, spec, floatingTarget)) {
       continue;
     }
-    if (!examLikeStructure(structure)) continue;
+    const metrics = cubeStructureMetrics(structure);
+    if (!inRange(metrics.cubeCount, spec.targetCubeRange)) { continue; }
+    if (metrics.floatingCount !== floatingTarget) { continue; }
+    if (!inRange(metrics.hiddenEssentialCount, spec.hiddenEssentialRange)) { continue; }
+    if (!inRange(metrics.depthLayers, spec.depthLayersRange)) { continue; }
+    if (!examLikeStructure(structure, metrics, difficulty)) { continue; }
     const solution = solveCubeStructure(structure);
     const eligible = ([1, 2, 3, 4, 5] as const).filter(
       (painted) => (solution.counts[painted] ?? 0) > 0,
     );
-    if (eligible.length < minimumPaintCategories) continue;
+    if (eligible.length < minimumPaintCategories) { continue; }
+    // Choice feasibility: five distinct choices in [1, cubeCount]
+    // with 0 never emitted. At cubeCount 5 the only choice set is
+    // {1,2,3,4,5}, which is the forbidden centered window when the
+    // answer is 3, so such a figure cannot ask a category counted 3.
+    if (metrics.cubeCount === 5
+      && eligible.some((painted) => (solution.counts[painted] ?? 0) === 3)) {
+      continue;
+    }
     // Column ablation plus single-cube ablation: the latter is what
     // keeps floating structures unambiguous (no occluded non-essential
     // cube, no addable hidden floating cube inside the bounding box).
-    if (!passesAblation(structure)) continue;
-    return { structure, solution, eligible, attempts: attempt + 1 };
+    if (!passesAblation(structure)) { continue; }
+    return { structure, solution, eligible, attempts: attempt + 1, floatingTarget, metrics };
   }
-  throw new Error("Could not generate an irregular cube structure with enough painted-face categories");
+  throw new Error(
+    `Could not generate a cube structure inside the band-${difficulty} difficulty contract`,
+  );
 };
 
 const figureFromStructure = (structure: VoxelStructure): CubeCountingFigure => {
@@ -386,7 +464,7 @@ const figureFromStructure = (structure: VoxelStructure): CubeCountingFigure => {
 
 export const generateCubeCountingFigure = (
   seed: string,
-  difficulty: 1 | 2 | 3 | 4 | 5 = 3,
+  difficulty: CubeDifficultyBand = 3,
 ): CubeCountingFigure => figureFromStructure(acceptedStructure(seed, difficulty, 3).structure);
 
 /**
@@ -432,9 +510,7 @@ const answerChoices = (
     if (painted !== target) addCandidate(solution.counts[painted] ?? 0, 0);
   }
 
-  const visibleCubeKeys = new Set(
-    visibleVoxelFaces(structure).map(({ cube }) => `${cube.x},${cube.y},${cube.z}`),
-  );
+  const visibleCubeKeys = visibleVoxelCubeKeys(structure);
   let bottomMiscount = 0;
   let visibleFacesOnly = 0;
   let omitInvisible = 0;
@@ -495,9 +571,11 @@ const answerChoices = (
   const selectedAbove = above.slice(0, 4 - rank).map(({ value }) => value);
   // Nearest-distractor selection can accidentally recreate the old centered
   // window {c-2..c+2} (only possible at rank 2). Swap one distractor for
-  // the next candidate on the same side, preserving the chosen rank; the
-  // c±3/c±4 fallback pool guarantees such a candidate exists whenever the
-  // structure has at least 8 cubes, which the column minimum ensures.
+  // the next candidate on the same side, preserving the chosen rank. A
+  // swap candidate exists whenever the figure has at least 6 cubes (the
+  // c±3/c±4 fallback pool reaches past the window on one side); the
+  // 5-cube case with answer 3, where {1..5} would be forced, is
+  // excluded by the acceptance check in acceptedStructure.
   const isCenteredWindow = [...selectedBelow, correct, ...selectedAbove]
     .sort((a, b) => a - b)
     .every((value, index) => value === correct - 2 + index);
@@ -513,15 +591,49 @@ const answerChoices = (
   return random.fork("choice-order").shuffle([correct, ...selectedBelow, ...selectedAbove]);
 };
 
+/**
+ * Pick which painted-face counts to ask about: weighted sampling
+ * without replacement from the categories present, with the band's
+ * targetPaintedFacesWeights (low N — hidden-cube reasoning — rises
+ * with band; see difficulty.ts).
+ */
+const sampleTargets = (
+  seed: string,
+  spec: CubeDifficultySpec,
+  eligible: readonly (1 | 2 | 3 | 4 | 5)[],
+  questionCount: number,
+): readonly (1 | 2 | 3 | 4 | 5)[] => {
+  const random = createRandomSource(seed).fork("targets");
+  const pool = [...eligible];
+  const picked: (1 | 2 | 3 | 4 | 5)[] = [];
+  while (picked.length < questionCount && pool.length > 0) {
+    const weights = pool.map((target) => spec.targetPaintedFacesWeights[target - 1] as number);
+    let draw = random.fork(`target-${picked.length}`)
+      .float(0, weights.reduce((sum, weight) => sum + weight, 0));
+    let pickedIndex = pool.length - 1;
+    for (let index = 0; index < pool.length; index += 1) {
+      draw -= weights[index] as number;
+      if (draw <= 0) {
+        pickedIndex = index;
+        break;
+      }
+    }
+    const [target] = pool.splice(pickedIndex, 1);
+    if (target !== undefined) picked.push(target);
+  }
+  return picked;
+};
+
 export const generateCubeCountingSet = (
   seed: string,
-  difficulty: 1 | 2 | 3 | 4 | 5 = 3,
+  difficulty: CubeDifficultyBand = 3,
   questionCount = 3,
 ): readonly CubeCountingQuestion[] => {
-  const { structure, solution, eligible, attempts } = acceptedStructure(seed, difficulty, questionCount);
-  const metrics = footprintMetrics(structure);
+  const spec = CUBE_DIFFICULTY_SPECS[difficulty];
+  const { structure, solution, eligible, attempts, floatingTarget, metrics } =
+    acceptedStructure(seed, difficulty, questionCount);
   const figure = figureFromStructure(structure);
-  return createRandomSource(seed).fork("targets").shuffle(eligible).slice(0, questionCount).map((target) => {
+  return sampleTargets(seed, spec, eligible, questionCount).map((target) => {
     const correct = solution.counts[target] ?? 0;
     const choices = answerChoices(
       createRandomSource(seed).fork(`choices-${target}`),
@@ -530,13 +642,31 @@ export const generateCubeCountingSet = (
       target,
     );
     const correctChoiceIndex = choices.indexOf(correct);
+    const difficultyComponents = {
+      band: difficulty,
+      targetCubeRange: [...spec.targetCubeRange],
+      cubeCount: metrics.cubeCount,
+      floatingTarget,
+      floatingCount: metrics.floatingCount,
+      hiddenEssentialTarget: [...spec.hiddenEssentialRange],
+      hiddenEssentialCount: metrics.hiddenEssentialCount,
+      hiddenCount: metrics.hiddenCount,
+      depthLayersTarget: [...spec.depthLayersRange],
+      depthLayers: metrics.depthLayers,
+      structureKind: metrics.structureKind,
+      targetPaintedFaces: target,
+      targetPaintedFacesWeights: [...spec.targetPaintedFacesWeights],
+      generationAttempts: attempts,
+      // Rejection sampling meets the band or throws; no downgrade.
+      downgradedFrom: null,
+    };
     const base: CubeCountingQuestion = {
       id: `${figure.id}-faces-${target}`,
       engineVersion: "0.1.0",
       type: "cube-counting",
       seed,
-      templateId: "sparse-floating-columns-v4",
-      templateVersion: 4,
+      templateId: "structural-difficulty-v5",
+      templateVersion: 5,
       prompt: { figure, targetPaintedFaces: target },
       choices,
       correctChoiceIndex,
@@ -548,14 +678,16 @@ export const generateCubeCountingSet = (
       },
       difficulty: {
         raw: difficulty * 10 + structure.size / 5,
-        normalized: Math.min(1, (difficulty * 10 + structure.size / 5) / 60),
+        normalized: difficulty / 5,
         band: difficulty,
         components: {
-          cubeCount: structure.size,
+          cubeCount: metrics.cubeCount,
           targetPaintedFaces: target,
           columnCount: metrics.columnCount,
-          footprintDensity: metrics.density,
-          floatingCount: structure.floatingCount,
+          footprintDensity: metrics.footprintDensity,
+          floatingCount: metrics.floatingCount,
+          hiddenEssentialCount: metrics.hiddenEssentialCount,
+          depthLayers: metrics.depthLayers,
         },
       },
       validation: { passed: false, checks: [] },
@@ -564,10 +696,11 @@ export const generateCubeCountingSet = (
         sharedFigureQuestionCount: questionCount,
         footprintColumns: metrics.columnCount,
         footprintBoundingArea: metrics.boundingArea,
-        footprintDensity: metrics.density,
+        footprintDensity: metrics.footprintDensity,
         distinctColumnHeights: metrics.distinctHeights,
         generationAttempts: attempts,
         floatingCount: structure.floatingCount,
+        difficultyComponents,
         // Additional edge/corner-only contacts of the floating cubes
         // (their structural connection is the single side face).
         floatingEdgeCornerContacts: structure.floatingCubes().reduce(

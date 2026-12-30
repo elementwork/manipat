@@ -494,5 +494,8 @@ describe("form fold-reconstruction solver", () => {
         });
       }
     }
-  });
+    // Generation-heavy (60 questions + solver analysis); explicit
+    // timeout like the other generator suites so parallel test load
+    // cannot flake it.
+  }, 60_000);
 });

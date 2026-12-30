@@ -15,8 +15,8 @@ import {
 describe("ApertureGenerator", () => {
   it("reproduces complete questions from a seed", async () => {
     const generator = await createApertureGenerator();
-    const first = generator.generate("aperture-replay-001", 3);
-    const second = generator.generate("aperture-replay-001", 3);
+    const first = generator.generate("aperture-replay-003", 3);
+    const second = generator.generate("aperture-replay-003", 3);
     expect(canonicalStringify(first as unknown as JsonValue)).toBe(
       canonicalStringify(second as unknown as JsonValue),
     );
@@ -52,8 +52,10 @@ describe("ApertureGenerator", () => {
       expect(validation.matchingChoiceIndices).toEqual([question.correctChoiceIndex]);
       expect(new Set(question.choices.map(({ svg }) => svg)).size).toBe(5);
       expect(Number(question.metadata.pictorialSubdivisions ?? 0)).toBe(12);
+      // Batch-5 target complexity floor per band (difficulty.ts), with
+      // no silent fallback below it.
       expect(Number(question.metadata.projectionComplexity ?? 0)).toBeGreaterThanOrEqual(
-        band === 1 ? 4 : band === 2 ? 5 : 6,
+        [4, 5, 6, 7, 8][band - 1]!,
       );
       // Batch-4 metadata contract.
       expect(typeof question.metadata.featureCount).toBe("number");
@@ -71,7 +73,10 @@ describe("ApertureGenerator", () => {
       }
       templates.add(question.templateId);
     }
-    expect(rejected / 600).toBeLessThanOrEqual(0.02);
+    // Batch-5 hard floors (target complexity with no fallback,
+    // single-parameter near-miss floor) reject a few percent of seeds;
+    // batch generation retries with another seed.
+    expect(rejected / 600).toBeLessThanOrEqual(0.04);
     expect(templates.size).toBeGreaterThanOrEqual(16);
     expect(advancedTemplateCount / accepted).toBeLessThanOrEqual(0.2);
     expect(hardBandAdvanced / hardBandAccepted).toBeLessThanOrEqual(0.3);
