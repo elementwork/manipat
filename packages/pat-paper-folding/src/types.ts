@@ -41,6 +41,11 @@ export interface FoldState {
 export interface PaperFoldingPrompt {
   readonly folds: readonly FoldInstruction[];
   readonly punches: readonly Vec2[];
+  /**
+   * One panel per stage, `folds.length + 2` in total: index 0 is the original
+   * unfolded sheet, index k (1..folds.length) is the sheet after fold k, and
+   * the last panel shows the punch(es) through the fully folded stack.
+   */
   readonly stepSvgs: readonly string[];
 }
 
@@ -53,6 +58,8 @@ export interface PaperFoldingChoice {
 
 export interface PaperFoldingExplanation {
   readonly type: "paper-folding";
+  /** Number of prompt panels: original + one per fold + punch (`folds + 2`). */
+  readonly panelCount: number;
   readonly unfoldOrder: readonly string[];
   readonly punchLayers: Readonly<Record<string, readonly string[]>>;
   readonly finalHoles: readonly Vec2[];

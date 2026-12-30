@@ -10,7 +10,12 @@ import {
 import { buildFaceAdjacency } from "./adjacency.js";
 import { createNetWithStyle } from "./nets.js";
 import { createHousePrism, createProfilePrism, createTrapezoidalPrism } from "./polyhedra.js";
-import { renderFoldedChoice, renderNet } from "./render.js";
+import {
+  FORM_DISPLAY_SCALE,
+  renderFoldedChoice,
+  renderNet,
+  sharedFormViewBoxes,
+} from "./render.js";
 import type {
   FormDevelopmentChoice,
   FormDevelopmentQuestion,
@@ -279,22 +284,27 @@ export const generateFormDevelopmentQuestion = (
   ];
   const shuffled = random.fork("choice-order").shuffle(raw);
   const viewTurns = random.fork("choice-view-turns").shuffle(VIEW_TURNS);
-  const choices: FormDevelopmentChoice[] = shuffled.map((candidate, index) => {
-    const fingerprint = choiceFingerprint(polyhedron.id, candidate.vertices);
-    const partial = {
-      polyhedronId: polyhedron.id,
-      vertices: candidate.vertices,
-      viewQuarterTurns: viewTurns[index] ?? 0,
-      patterns,
-      chirality: "original" as const,
-      fingerprint,
-      ...("mutation" in candidate ? { mutation: candidate.mutation } : {}),
-    };
-    return {
-      ...partial,
-      svg: renderFoldedChoice(polyhedron, partial, `Form development choice ${String.fromCharCode(65 + index)}`),
-    };
-  });
+  const partialChoices = shuffled.map((candidate, index) => ({
+    polyhedronId: polyhedron.id,
+    vertices: candidate.vertices,
+    viewQuarterTurns: viewTurns[index] ?? 0,
+    patterns,
+    chirality: "original" as const,
+    fingerprint: choiceFingerprint(polyhedron.id, candidate.vertices),
+    ...("mutation" in candidate ? { mutation: candidate.mutation } : {}),
+  }));
+  // One shared scale for net + choices: same-size viewBoxes, translation
+  // only (audit P0-4 / §2.6).
+  const viewBoxes = sharedFormViewBoxes(net, polyhedron, partialChoices);
+  const choices: FormDevelopmentChoice[] = partialChoices.map((partial, index) => ({
+    ...partial,
+    svg: renderFoldedChoice(
+      polyhedron,
+      partial,
+      `Form development choice ${String.fromCharCode(65 + index)}`,
+      viewBoxes.choices[index],
+    ),
+  }));
   const correctChoiceIndex = choices.findIndex(({ fingerprint }) => fingerprint === targetFingerprint);
   const questionFingerprint = fingerprint64(canonicalStringify({
     net,
@@ -308,7 +318,7 @@ export const generateFormDevelopmentQuestion = (
     seed,
     templateId: `${polyhedron.id}-geometry-v3`,
     templateVersion: 3,
-    prompt: { polyhedron, net, svg: renderNet(net, patterns), targetFingerprint },
+    prompt: { polyhedron, net, svg: renderNet(net, patterns, viewBoxes.net), targetFingerprint },
     choices,
     correctChoiceIndex,
     explanation: {
@@ -339,6 +349,10 @@ export const generateFormDevelopmentQuestion = (
       netLayoutStyle,
       netLayoutVariant: netVariant,
       variedChoiceOrientations: true,
+      // Shared display-scale contract: same-size viewBoxes on net and
+      // choices, 1 SVG unit = 1 model unit (see render.ts).
+      displayScale: FORM_DISPLAY_SCALE,
+      sharedViewBoxSize: viewBoxes.size,
     },
   };
   const validation = validateFormDevelopmentQuestion(base);

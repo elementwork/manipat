@@ -5,8 +5,13 @@ import {
   type JsonValue,
   type Vec2,
 } from "@manipat/core";
-import { renderAnglePrompt } from "./render.js";
-import { measureAngleDegrees, rankAngles } from "./solver.js";
+import { ANGLE_ITEM_CENTERS, renderAnglePrompt } from "./render.js";
+import {
+  isAngleChoiceSetIdentifiable,
+  kendallDistance,
+  measureAngleDegrees,
+  rankAngles,
+} from "./solver.js";
 import type { AngleChoice, AngleItem, AngleQuestion } from "./types.js";
 import { validateAngleQuestion } from "./validator.js";
 
@@ -24,10 +29,46 @@ const endpoint = (vertex: Vec2, degrees: number, length: number): Vec2 => {
   return [vertex[0] + Math.cos(radians) * length, vertex[1] + Math.sin(radians) * length];
 };
 
-const adjacentSwap = (order: readonly number[], index: number): readonly number[] => {
-  const result = [...order];
-  [result[index], result[index + 1]] = [result[index + 1]!, result[index]!];
-  return result;
+const permutations = (values: readonly number[]): readonly (readonly number[])[] => {
+  if (values.length <= 1) return [values];
+  return values.flatMap((value, index) =>
+    permutations(values.filter((_, other) => other !== index))
+      .map((rest) => [value, ...rest]));
+};
+
+/**
+ * Sample three distractor orders from the Kendall distance 1-2 pool around the
+ * correct order. A triple is admitted only when it mixes at least one
+ * distance-1 near miss with at least one distance-2 order and the resulting
+ * four-choice set is not identifiable from the set alone (no unique star
+ * centre and no unique plausible centre; see solver). The old construction —
+ * correct order plus all three adjacent swaps — always made the correct order
+ * the unique star centre, so the answer could be read off the options.
+ */
+const sampleDistractorOrders = (
+  correctOrder: readonly number[],
+  random: ReturnType<typeof createRandomSource>,
+): readonly (readonly number[])[] => {
+  const pool = permutations(correctOrder)
+    .map((order) => ({ order, distance: kendallDistance(correctOrder, order) }))
+    .filter(({ distance }) => distance === 1 || distance === 2);
+  const admissible: (readonly (readonly number[])[])[] = [];
+  for (let first = 0; first < pool.length; first += 1) {
+    for (let second = first + 1; second < pool.length; second += 1) {
+      for (let third = second + 1; third < pool.length; third += 1) {
+        const triple = [pool[first]!, pool[second]!, pool[third]!];
+        const distances = triple.map(({ distance }) => distance);
+        if (!distances.includes(1) || !distances.includes(2)) continue;
+        const orders = triple.map(({ order }) => order);
+        if (isAngleChoiceSetIdentifiable([correctOrder, ...orders])) continue;
+        admissible.push(orders);
+      }
+    }
+  }
+  if (admissible.length === 0) {
+    throw new Error("No non-identifiable angle distractor set exists");
+  }
+  return random.fork("distractor-set").pick(admissible);
 };
 
 export const generateAngleQuestion = (
@@ -48,10 +89,11 @@ export const generateAngleQuestion = (
     start + totalSpread,
   ];
   const shuffledMeasures = random.fork("item-order").shuffle(measures);
-  const positions = [[60, 55], [180, 55], [60, 150], [180, 150]] as const;
   const items: AngleItem[] = shuffledMeasures.map((angleDegrees, index) => {
     const itemRandom = random.fork(`item-${index}`);
-    const vertex = positions[index] ?? [60, 55];
+    // Vertices use the render layout's cell centres so the stored geometry is
+    // exactly what is drawn (see render.ts for the isolation guarantee).
+    const vertex = ANGLE_ITEM_CENTERS[index] ?? ANGLE_ITEM_CENTERS[0]!;
     const rotationDegrees = itemRandom.float(195, 325);
     const rayLengths: readonly [number, number] = [
       itemRandom.float(28, 48),
@@ -70,9 +112,7 @@ export const generateAngleQuestion = (
   const correctOrder = rankAngles(items);
   const rawChoices: AngleChoice[] = [
     { order: correctOrder },
-    { order: adjacentSwap(correctOrder, 0) },
-    { order: adjacentSwap(correctOrder, 1) },
-    { order: adjacentSwap(correctOrder, 2) },
+    ...sampleDistractorOrders(correctOrder, random).map((order) => ({ order })),
   ];
   const choices = random.fork("choice-order").shuffle(rawChoices);
   const correctChoiceIndex = choices.findIndex(({ order }) =>
@@ -84,8 +124,8 @@ export const generateAngleQuestion = (
     engineVersion: "0.1.0",
     type: "angle",
     seed,
-    templateId: "angle-ranking-v1",
-    templateVersion: 1,
+    templateId: "angle-ranking-v2",
+    templateVersion: 2,
     prompt: { items, svg: renderAnglePrompt(items) },
     choices,
     correctChoiceIndex,

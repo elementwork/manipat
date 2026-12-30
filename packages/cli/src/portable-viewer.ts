@@ -299,6 +299,11 @@ const selectInteractiveQuestions = (
       && (requestedCategory === undefined || question.type === requestedCategory));
 };
 
+/**
+ * Builds the portable study exam from a canonical exam file. A stripped
+ * (`--solutions none`) source is rejected by `readPersistedQuestions`
+ * (`StrippedExamDataError`): study tools need the withheld answers.
+ */
 export const portableViewerCommand = async (
   options: PortableViewerCommandOptions,
 ): Promise<PortableViewerWriteResult> => {

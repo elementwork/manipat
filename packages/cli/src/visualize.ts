@@ -182,9 +182,14 @@ const renderPaperOverviewSvg = (
       : `<text x="${x + panelSize + 12}" y="${y + panelSize / 2 + 5}" font-size="18" fill="#7a838d">→</text>`;
     return `<text x="${x + panelSize / 2}" y="${y - 10}" text-anchor="middle" font-size="12" font-family="system-ui,sans-serif" fill="#3f4750">${escapeXml(label)}</text><svg x="${x}" y="${y}" width="${panelSize}" height="${panelSize}" viewBox="-0.2 -0.2 4.4 4.4">${inner}</svg>${arrow}`;
   }).join("");
+  // Panels are folds+1, or folds+2 with a leading initial panel; the
+  // reverse-unfold row has folds+1 steps either way.
+  const hasInitialPanel = questionSvgs.length === steps.length + 1;
   const forward = questionSvgs.map((svg, index) => ({
     inner: svgInner(svg),
-    label: index === questionSvgs.length - 1 ? "Punch" : `Fold ${index + 1}`,
+    label: index === questionSvgs.length - 1
+      ? "Punch"
+      : hasInitialPanel && index === 0 ? "Start" : `Fold ${hasInitialPanel ? index : index + 1}`,
   }));
   const reverse = steps.map((step, index) => ({
     inner: paperStepInner(step),
@@ -209,7 +214,9 @@ const buildPaperGuidePayload = (question: PaperQuestion): PaperGuidePayload => {
     punchedState.punches.flatMap(({ sourceLayerIds }) => sourceLayerIds),
   );
   const foldedHoles = holesForState(foldedState, punchedSourceLayerIds);
-  const punchFrame = question.prompt.stepSvgs[question.prompt.folds.length]
+  // stepSvgs is folds+1 panels, or folds+2 with a leading initial panel.
+  const panelOffset = Math.max(0, question.prompt.stepSvgs.length - (question.prompt.folds.length + 1));
+  const punchFrame = question.prompt.stepSvgs[question.prompt.folds.length + panelOffset]
     ?? question.prompt.stepSvgs[question.prompt.stepSvgs.length - 1]
     ?? null;
 
@@ -236,7 +243,7 @@ const buildPaperGuidePayload = (question: PaperQuestion): PaperGuidePayload => {
     const completedFoldCount = foldIndex;
     const baseSvg = completedFoldCount === 0
       ? null
-      : question.prompt.stepSvgs[completedFoldCount - 1] ?? null;
+      : question.prompt.stepSvgs[completedFoldCount - 1 + panelOffset] ?? null;
     steps.push({
       kind: "unfold",
       title: `Unfold ${fold.id}`,

@@ -9,11 +9,13 @@ import {
   ConfigurationError,
   GenerationTargetError,
   PAT_CATEGORIES,
+  StrippedExamDataError,
   augmentExamHtmlWithSolutions,
   createPatEngine,
   extractQuestionAssets,
   generateBatch,
   generateBatchWithWorkers,
+  parseExamHtmlData,
   readPersistedQuestions,
   renderExamHtml,
   serializeQuestion,
@@ -263,6 +265,10 @@ const generateCommand = async (parsed: ParsedArguments): Promise<void> => {
       requestedCategoryCounts: categories,
       acceptedCategoryCounts: result.stats.acceptedByCategory,
       difficultyDistribution: result.stats.acceptedByDifficulty,
+      // --solutions none is the student-facing file: strip answers from the
+      // embedded data/seed/artwork, not just from the printed pages.
+      // key|full embed canonical questions so the file stays validatable.
+      dataMode: solutions === "none" ? "stripped" : "canonical",
     });
     await writeFile(
       output,
@@ -275,14 +281,33 @@ const generateCommand = async (parsed: ParsedArguments): Promise<void> => {
   progress(result, hasFlag(parsed, "quiet"), hasFlag(parsed, "json-progress"));
   if (!hasFlag(parsed, "quiet")) {
     process.stdout.write(`Output: ${output}\n`);
-    process.stdout.write(`Solutions: ${solutions}\n`);
+    process.stdout.write(solutions === "none"
+      ? "Solutions: none (answers stripped from the file; not validatable — use --solutions key|full for a canonical copy)\n"
+      : `Solutions: ${solutions} (canonical questions embedded; file can be validated)\n`);
   }
 };
 
 const validateCommand = async (parsed: ParsedArguments): Promise<void> => {
   const target = parsed.positionals[1];
   if (target === undefined) throw new CliError("validate requires a path", EXIT.arguments);
-  const questions = await readPersistedQuestions(path.resolve(target));
+  let questions: readonly AnyPatQuestion[];
+  try {
+    questions = await readPersistedQuestions(path.resolve(target));
+  } catch (error) {
+    if (!(error instanceof StrippedExamDataError)) throw error;
+    // Stripped (--solutions none) exam: run only the structural check its
+    // embedded records support and report it as NOT fully validated.
+    const data = parseExamHtmlData(await readFile(path.resolve(target), "utf8"));
+    process.stdout.write(`${canonicalStringify({
+      passed: false,
+      mode: "stripped",
+      structuralPassed: data.kind === "stripped",
+      questionCount: error.questionCount,
+      questionsByType: error.questionsByType,
+      note: "Answers/canonical data were withheld (--solutions none); full validation is impossible from this file. Validate the --solutions key|full export instead.",
+    } as unknown as JsonValue)}\n`);
+    throw new CliError(error.message, EXIT.validation);
+  }
   const engine = await createPatEngine();
   const results = questions.map((question) => ({ id: question.id, ...engine.validate(question) }));
   const passed = results.every((result) => result.passed);
@@ -309,7 +334,9 @@ const inspectCommand = async (parsed: ParsedArguments): Promise<void> => {
   try {
     await access(path.resolve(target));
     questions = await readPersistedQuestions(path.resolve(target));
-  } catch {
+  } catch (error) {
+    // A stripped exam is a real file with withheld data, not a question ID.
+    if (error instanceof StrippedExamDataError) throw error;
     const input = flag(parsed, "input");
     if (input === undefined) throw new CliError("Inspecting an ID requires --input <directory>", EXIT.arguments);
     questions = await readPersistedQuestions(path.resolve(input));
@@ -395,8 +422,31 @@ const listCommand = (parsed: ParsedArguments): void => {
   else throw new CliError("list requires categories, difficulties, or profiles", EXIT.arguments);
 };
 
+const USAGE = `Usage: dat-pat <generate|validate|inspect|regenerate|benchmark|doctor|list>
+
+generate [--solutions none|key|full]   (default: none)
+  none  Student-facing exam. Answers are stripped from the file itself:
+        embedded data holds only {id, type, choiceCount} per question, the
+        seed is withheld, and answer-bearing SVG data-* attributes are
+        removed. Such a file cannot be fully validated or inspected.
+  key   Answer key appended; canonical questions embedded (validatable).
+  full  Answer key + explanations appended; canonical questions embedded.
+        (--include-explanations is a legacy alias for --solutions full.)
+
+validate <path>   Full validation of a canonical exam HTML / JSONL / batch
+                  directory. A stripped (--solutions none) exam gets only a
+                  structural check, is reported as not passed, and exits
+                  with the validation error code.
+inspect <path|id> Diagnostic page for one canonical question; stripped
+                  exams are rejected with an explanation.
+`;
+
 const main = async (): Promise<void> => {
   const parsed = parseArguments(process.argv.slice(2));
+  if (parsed.positionals[0] === "help" || hasFlag(parsed, "help")) {
+    process.stdout.write(USAGE);
+    return;
+  }
   switch (parsed.positionals[0]) {
     case "generate": await generateCommand(parsed); break;
     case "validate": await validateCommand(parsed); break;
@@ -405,7 +455,7 @@ const main = async (): Promise<void> => {
     case "benchmark": await benchmarkCommand(); break;
     case "doctor": await doctorCommand(); break;
     case "list": listCommand(parsed); break;
-    default: throw new CliError("Usage: dat-pat <generate|validate|inspect|regenerate|benchmark|doctor|list>", EXIT.arguments);
+    default: throw new CliError(USAGE.trimEnd(), EXIT.arguments);
   }
 };
 

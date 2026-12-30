@@ -44,6 +44,11 @@ const shear = (
   return mapSilhouette(silhouette, ([x, y]): Vec2 => [x + (y - cy) * amount, y]);
 };
 
+/**
+ * Replaces the largest component, preserving any disjoint components: a
+ * notch/shift mutation of a two-block opening must not delete the second
+ * block (audit P0-9).
+ */
 const withOuterPolygon = (
   silhouette: CanonicalSection2D,
   polygon: readonly Vec2[],
@@ -117,8 +122,9 @@ const shiftDistinctiveVertex = (
 
 const pointDistance = (a: Vec2, b: Vec2): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const contourDistance = (first: CanonicalSection2D, second: CanonicalSection2D): number => {
-  const a = first.polygons[0] ?? [];
-  const b = second.polygons[0] ?? [];
+  // Vertices of every disjoint component participate, not just the largest.
+  const a = first.polygons.flatMap((polygon) => polygon);
+  const b = second.polygons.flatMap((polygon) => polygon);
   if (a.length === 0 || b.length === 0) return Number.POSITIVE_INFINITY;
   const scale = Math.max(
     first.bounds.max[0] - first.bounds.min[0],

@@ -1,5 +1,10 @@
 import { EPS, type Segment2, type ValidationCheck } from "@manipat/core";
 import { canonicalizeOrthographicView, type OrthographicView } from "@manipat/geometry";
+import {
+  TFE_DISPLAY_SCALE,
+  parseSvgDisplayScale,
+  parseSvgViewBox,
+} from "./render.js";
 import { solveTfeQuestion } from "./solver.js";
 import type { TfeQuestion, TfeValidationResult } from "./types.js";
 
@@ -22,6 +27,58 @@ const viewDifference = (first: OrthographicView, second: OrthographicView): numb
   for (const key of a) if (!b.has(key)) difference += 1;
   for (const key of b) if (!a.has(key)) difference += 1;
   return difference;
+};
+
+/** Extent of all line endpoints serialized in an SVG, in SVG user units. */
+const svgLineExtent = (svg: string): { width: number; height: number } | null => {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const match of svg.matchAll(/<line\b[^>]*>/gu)) {
+    const tag = match[0];
+    for (const attribute of ["x1", "x2"] as const) {
+      const value = new RegExp(`${attribute}="([^"]+)"`, "u").exec(tag)?.[1];
+      if (value !== undefined && Number.isFinite(Number(value))) xs.push(Number(value));
+    }
+    for (const attribute of ["y1", "y2"] as const) {
+      const value = new RegExp(`${attribute}="([^"]+)"`, "u").exec(tag)?.[1];
+      if (value !== undefined && Number.isFinite(Number(value))) ys.push(Number(value));
+    }
+  }
+  if (xs.length === 0 || ys.length === 0) return null;
+  return {
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys),
+  };
+};
+
+/**
+ * True shared-scale assertion (audit P0-4), verified from the rendered SVGs:
+ * given views and choices declare data-display-scale = 1 (model units),
+ * share the identical viewBox recorded in metadata, and each SVG's
+ * serialized line extent equals its view's model-unit extent, so a silently
+ * renormalized given/choice rendering fails here.
+ */
+const hasSharedDisplayScale = (question: TfeQuestion): boolean => {
+  const diagrams = [...question.prompt.givenViews, ...question.choices];
+  const viewBoxes = diagrams.map(({ svg }) => parseSvgViewBox(svg));
+  const first = viewBoxes[0];
+  if (first === undefined || first === null) return false;
+  if (!viewBoxes.every((viewBox) =>
+    viewBox !== null && viewBox.every((value, index) => value === first[index]))) return false;
+  if (!diagrams.every(({ svg }) => parseSvgDisplayScale(svg) === TFE_DISPLAY_SCALE)) return false;
+  if (question.metadata.displayScale !== TFE_DISPLAY_SCALE) return false;
+  const recorded = question.metadata.sharedViewBox;
+  if (!Array.isArray(recorded)
+    || recorded.length !== 4
+    || !recorded.every((value, index) => value === first[index])) return false;
+  return diagrams.every(({ view, svg }) => {
+    const extent = svgLineExtent(svg);
+    if (extent === null) return false;
+    const modelWidth = view.bounds.max[0] - view.bounds.min[0];
+    const modelHeight = view.bounds.max[1] - view.bounds.min[1];
+    return Math.abs(extent.width - modelWidth) <= 1e-4
+      && Math.abs(extent.height - modelHeight) <= 1e-4;
+  });
 };
 
 export const validateTfeQuestion = (question: TfeQuestion): TfeValidationResult => {
@@ -58,6 +115,7 @@ export const validateTfeQuestion = (question: TfeQuestion): TfeValidationResult 
     check("no-zero-length-lines", allSegments.every((segment) => segmentLength(segment) > EPS.projection)),
     check("renderable-svg", question.prompt.givenViews.every(({ svg }) => svg.startsWith("<svg"))
       && question.choices.every(({ svg }) => svg.startsWith("<svg"))),
+    check("shared-display-scale", hasSharedDisplayScale(question)),
   ];
   return { passed: checks.every(({ passed }) => passed), checks, matchingChoiceIndices: matches };
 };

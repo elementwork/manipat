@@ -90,6 +90,13 @@ export const persistBatch = async (
   } as JsonValue);
 };
 
+/**
+ * Reads canonical questions from a persisted batch directory, a JSONL file,
+ * or a canonical exam HTML file. Stripped (`--solutions none`) exam HTML
+ * throws `StrippedExamDataError`: its answers/canonical data were withheld,
+ * so validate/inspect/viewer workflows must use a `--solutions key|full`
+ * export instead.
+ */
 export const readPersistedQuestions = async (pathOrFile: string): Promise<readonly AnyPatQuestion[]> => {
   const filename = (await stat(pathOrFile)).isDirectory()
     ? path.join(pathOrFile, "questions.jsonl")

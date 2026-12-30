@@ -195,16 +195,26 @@ export const renderHolePattern = (holes: readonly Vec2[], title: string): string
   });
 };
 
-/** Render the scored fold sequence using the DAT/golden visual grammar. */
+/**
+ * Number of prompt panels for a fold program: the original unfolded sheet,
+ * one panel after each fold, and a final punch panel.
+ */
+export const paperPanelCount = (folds: readonly FoldInstruction[]): number =>
+  folds.length + 2;
+
+/**
+ * Render one panel of the scored fold sequence using the DAT/golden visual
+ * grammar. Step semantics: step 0 is the original unfolded sheet, step k
+ * (1..folds.length) is the sheet after fold k, and step folds.length + 1 is
+ * the punch panel. Out-of-range steps clamp to the nearest panel.
+ */
 export const renderFoldStep = (
   folds: readonly FoldInstruction[],
   punches: readonly Vec2[],
   step: number,
 ): string => {
-  const punchFrame = step >= folds.length;
-  const completedFoldCount = punchFrame
-    ? folds.length
-    : Math.min(folds.length, step + 1);
+  const punchFrame = step > folds.length;
+  const completedFoldCount = Math.max(0, Math.min(folds.length, step));
   const panels = computeVisualPanels(folds, completedFoldCount);
 
   const currentPaper = panels.map(({ polygon }, index) => svgPolygon(polygon, {
@@ -224,7 +234,15 @@ export const renderFoldStep = (
 
   return svgDocument({
     viewBox: [-0.2, -0.2, 4.4, 4.4],
-    title: punchFrame ? "Paper folding punch" : `Paper folding fold ${completedFoldCount}`,
+    title: punchFrame
+      ? "Paper folding punch"
+      : completedFoldCount === 0
+        ? "Paper folding original sheet"
+        : `Paper folding fold ${completedFoldCount}`,
+    attributes: {
+      "data-panel-kind": punchFrame ? "punch" : completedFoldCount === 0 ? "original" : "fold",
+      "data-completed-fold-count": completedFoldCount,
+    },
     children: [
       svgPolygon(ORIGINAL_SQUARE, {
         "data-original-position": "true",

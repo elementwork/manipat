@@ -6,6 +6,14 @@ import type {
 } from "@manipat/core";
 import type { CanonicalSection2D } from "@manipat/geometry";
 
+/**
+ * Minimum length-weighted fraction of silhouette-defining ("decisive") edge
+ * length that must be visible in the pictorial at the chosen spin. The
+ * generator rejects seeds below this; the validator re-checks the recorded
+ * measurement. See selectPictorialSpin in generator.ts for the proxy's limits.
+ */
+export const MIN_PICTORIAL_DECISIVE_VISIBILITY = 0.3;
+
 export type ApertureDistractorType =
   | "too-narrow"
   | "too-wide"

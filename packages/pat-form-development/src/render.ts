@@ -7,6 +7,44 @@ import type {
   PolyhedronNet,
 } from "./types.js";
 
+export type FormViewBox = readonly [number, number, number, number];
+
+/**
+ * Display-scale contract for one Form Development question (audit P0-4 /
+ * §2.6): the net and all four folded choices share one model-unit-to-display
+ * scale.
+ *
+ * - Net polygons are drawn in model units; folded choices use a true
+ *   isometric projection (each principal axis projects to unit length), also
+ *   in model units. `data-display-scale="1"` means 1 SVG unit = 1 model unit
+ *   on every figure, with no per-figure renormalization.
+ * - Every SVG gets a square viewBox of the identical size; only the origin
+ *   (translation) differs, centering each figure. The size is driven by the
+ *   largest figure (usually the net), so choices are not blown up to fill
+ *   their cell — a uniformly scaled wrong solid stays visibly wrong-sized.
+ * - A layout (exam HTML) preserves the true relative scale iff it renders
+ *   all SVGs of the question at the same CSS width (height follows from the
+ *   shared aspect ratio).
+ */
+export const FORM_DISPLAY_SCALE = 1;
+
+/** Parses the root viewBox of a rendered SVG; null when absent/malformed. */
+export const parseSvgViewBox = (svg: string): FormViewBox | null => {
+  const match = /viewBox="([^"]+)"/u.exec(svg);
+  if (match?.[1] === undefined) return null;
+  const values = match[1].trim().split(/\s+/u).map(Number);
+  if (values.length !== 4 || values.some((value) => !Number.isFinite(value))) return null;
+  return [values[0]!, values[1]!, values[2]!, values[3]!];
+};
+
+/** Parses the declared model-unit-to-SVG-unit scale; null when absent. */
+export const parseSvgDisplayScale = (svg: string): number | null => {
+  const match = /data-display-scale="([^"]+)"/u.exec(svg);
+  if (match?.[1] === undefined) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : null;
+};
+
 const centerOf = (polygon: readonly Vec2[]): Vec2 => [
   polygon.reduce((sum, [x]) => sum + x, 0) / polygon.length,
   polygon.reduce((sum, [, y]) => sum + y, 0) / polygon.length,
@@ -43,16 +81,42 @@ const patternElements = (polygon: readonly Vec2[], pattern: FacePattern | undefi
   })];
 };
 
-export const renderNet = (net: PolyhedronNet, patterns: Readonly<Record<string, FacePattern>>): string => {
-  const points = net.faces.flatMap(({ polygon }) => polygon);
-  const minX = Math.min(...points.map(([x]) => x));
-  const maxX = Math.max(...points.map(([x]) => x));
-  const minY = Math.min(...points.map(([, y]) => y));
-  const maxY = Math.max(...points.map(([, y]) => y));
+interface Bounds2D {
+  readonly min: Vec2;
+  readonly max: Vec2;
+}
+
+const boundsOfPoints = (points: readonly Vec2[]): Bounds2D => ({
+  min: [Math.min(...points.map(([x]) => x)), Math.min(...points.map(([, y]) => y))],
+  max: [Math.max(...points.map(([x]) => x)), Math.max(...points.map(([, y]) => y))],
+});
+
+/** All net polygon points in model units, as drawn. */
+export const netDisplayPoints = (net: PolyhedronNet): readonly Vec2[] =>
+  net.faces.flatMap(({ polygon }) => polygon);
+
+const centeredSquareViewBox = (bounds: Bounds2D, size: number): FormViewBox => {
+  const centerX = (bounds.min[0] + bounds.max[0]) / 2;
+  const centerY = (bounds.min[1] + bounds.max[1]) / 2;
+  return [centerX - size / 2, centerY - size / 2, size, size];
+};
+
+export const renderNet = (
+  net: PolyhedronNet,
+  patterns: Readonly<Record<string, FacePattern>>,
+  viewBox?: FormViewBox,
+): string => {
+  const points = netDisplayPoints(net);
+  const bounds = boundsOfPoints(points);
+  const fallbackSize = Math.max(
+    bounds.max[0] - bounds.min[0],
+    bounds.max[1] - bounds.min[1],
+  ) + 0.4;
   return svgDocument({
-    viewBox: [minX - 0.2, minY - 0.2, maxX - minX + 0.4, maxY - minY + 0.4],
+    viewBox: viewBox ?? centeredSquareViewBox(bounds, fallbackSize),
     title: "Polyhedron net",
     description: "Flat pattern to fold into a three-dimensional form",
+    attributes: { "data-display-scale": FORM_DISPLAY_SCALE },
     children: net.faces.flatMap(({ faceId, polygon }) => [
       svgPolygon(polygon, {
         fill: "white",
@@ -121,16 +185,21 @@ const outwardFaceNormal = (
 // Camera sits in the +X,+Y,+Z octant looking toward the origin.
 const CAMERA_VECTOR: Vec3 = [1, 1, 1];
 
+interface VisibleFace {
+  readonly faceId: string;
+  readonly polygon: readonly Vec2[];
+  readonly depth: number;
+}
+
 /**
- * Render only camera-facing opaque faces, then paint them from far to near.
- * Face orientation is derived from the solid centroid rather than vertex winding
- * because legacy and generated prism families do not all use the same winding.
+ * Camera-facing opaque faces in painter order. Face orientation is derived
+ * from the solid centroid rather than vertex winding because legacy and
+ * generated prism families do not all use the same winding.
  */
-export const renderFoldedChoice = (
+const visibleFacesFor = (
   polyhedron: LogicalPolyhedron,
   choice: Omit<FormDevelopmentChoice, "svg">,
-  title: string,
-): string => {
+): readonly VisibleFace[] => {
   const sourceVertices = choice.vertices !== undefined && choice.vertices.length === polyhedron.vertices.length
     ? choice.vertices
     : polyhedron.vertices;
@@ -139,37 +208,97 @@ export const renderFoldedChoice = (
     rotateForView(transformPoint(vertex, choice.chirality), quarterTurns));
   const solidCenter = center3(transformed);
 
-  const visibleFaces = polyhedron.faces.flatMap((face) => {
+  return polyhedron.faces.flatMap((face) => {
     const vertices = face.vertexIds.map((id): Vec3 => transformed[id] ?? [0, 0, 0]);
     if (vertices.length < 3) return [];
     const normal = outwardFaceNormal(vertices, solidCenter);
     if (normal === undefined || dot(normal, CAMERA_VECTOR) <= 1e-9) return [];
     const polygon = vertices.map(project);
     const depth = vertices.reduce((sum, [x, y, z]) => sum + x + y + z, 0) / vertices.length;
-    return [{ face, polygon, depth }];
+    return [{ faceId: face.id, polygon, depth }];
   }).sort((a, b) => a.depth - b.depth);
+};
 
+/**
+ * Projected points of the choice's visible faces in model units, as drawn.
+ * Exported so the validator can verify the serialized SVG extent against the
+ * model instead of trusting the declared scale.
+ */
+export const foldedChoiceDisplayPoints = (
+  polyhedron: LogicalPolyhedron,
+  choice: Omit<FormDevelopmentChoice, "svg">,
+): readonly Vec2[] => visibleFacesFor(polyhedron, choice)
+  .flatMap(({ polygon }) => polygon);
+
+export interface SharedFormViewBoxes {
+  readonly net: FormViewBox;
+  readonly choices: readonly FormViewBox[];
+  /** Common square viewBox size (model units) shared by every figure. */
+  readonly size: number;
+}
+
+/**
+ * Same-size square viewBoxes for the net and every choice; only translation
+ * differs between figures, never scale.
+ */
+export const sharedFormViewBoxes = (
+  net: PolyhedronNet,
+  polyhedron: LogicalPolyhedron,
+  choices: readonly Omit<FormDevelopmentChoice, "svg">[],
+  padding = 0.35,
+): SharedFormViewBoxes => {
+  const netBounds = boundsOfPoints(netDisplayPoints(net));
+  const choiceBounds = choices.map((choice) =>
+    boundsOfPoints(foldedChoiceDisplayPoints(polyhedron, choice)));
+  const size = Math.max(
+    netBounds.max[0] - netBounds.min[0],
+    netBounds.max[1] - netBounds.min[1],
+    ...choiceBounds.flatMap((bounds) => [
+      bounds.max[0] - bounds.min[0],
+      bounds.max[1] - bounds.min[1],
+    ]),
+  ) + padding * 2;
+  return {
+    net: centeredSquareViewBox(netBounds, size),
+    choices: choiceBounds.map((bounds) => centeredSquareViewBox(bounds, size)),
+    size,
+  };
+};
+
+/**
+ * Render only camera-facing opaque faces, then paint them from far to near.
+ * Pass the shared viewBox from sharedFormViewBoxes so the choice is drawn at
+ * the same scale as the net and the other choices.
+ */
+export const renderFoldedChoice = (
+  polyhedron: LogicalPolyhedron,
+  choice: Omit<FormDevelopmentChoice, "svg">,
+  title: string,
+  viewBox?: FormViewBox,
+): string => {
+  const visibleFaces = visibleFacesFor(polyhedron, choice);
   if (visibleFaces.length === 0) throw new Error("Form-development choice has no visible faces");
   const points = visibleFaces.flatMap(({ polygon }) => polygon);
-  const minX = Math.min(...points.map(([x]) => x));
-  const maxX = Math.max(...points.map(([x]) => x));
-  const minY = Math.min(...points.map(([, y]) => y));
-  const maxY = Math.max(...points.map(([, y]) => y));
-  const pad = 0.35;
+  const bounds = boundsOfPoints(points);
+  const fallbackSize = Math.max(
+    bounds.max[0] - bounds.min[0],
+    bounds.max[1] - bounds.min[1],
+  ) + 0.7;
 
   return svgDocument({
-    viewBox: [minX - pad, minY - pad, maxX - minX + pad * 2, maxY - minY + pad * 2],
+    viewBox: viewBox ?? centeredSquareViewBox(bounds, fallbackSize),
     title,
     description: "Closed folded solid rendered from camera-facing opaque faces",
-    children: visibleFaces.flatMap(({ face, polygon }) => [
+    attributes: { "data-display-scale": FORM_DISPLAY_SCALE },
+    children: visibleFaces.flatMap(({ faceId, polygon }) => [
       svgPolygon(polygon, {
         fill: "white",
         stroke: "black",
         "stroke-linejoin": "round",
         "stroke-width": 0.05,
-        "data-face-id": face.id,
+        "data-face-id": faceId,
       }),
-      ...patternElements(polygon, choice.patterns[face.id]),
+      ...patternElements(polygon, choice.patterns[faceId]),
     ]),
   });
 };

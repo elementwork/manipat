@@ -1,4 +1,6 @@
 import type { ValidationCheck } from "@manipat/core";
+import { passesColumnAblation } from "./ablation.js";
+import { visibleVoxelFaces } from "./render.js";
 import { solveCubeStructure } from "./solver.js";
 import type { CubeCountingQuestion, CubeCountingValidationResult } from "./types.js";
 import { VoxelStructure } from "./voxel-grid.js";
@@ -37,21 +39,47 @@ export const validateCubeCountingQuestion = (
 ): CubeCountingValidationResult => {
   const structure = new VoxelStructure(question.prompt.figure.cubes);
   const solution = solveCubeStructure(structure);
-  const correct = solution.counts[question.prompt.targetPaintedFaces] ?? 0;
+  const target = question.prompt.targetPaintedFaces;
+  const correct = solution.counts[target] ?? 0;
   const matches = question.choices.flatMap((choice, index) => choice === correct ? [index] : []);
   const footprint = footprintQuality(structure);
+  const sortedChoices = [...question.choices].sort((a, b) => a - b);
+  // The old generator always emitted {c-2, c-1, c, c+1, c+2}, so the median
+  // choice was the answer without looking at the figure. A single question
+  // cannot enforce the median-answer rate (that is a distribution property,
+  // asserted in tests), but the deterministic centered window itself is
+  // rejected here. Zero is never a valid choice: the answer is never 0, so
+  // a 0 option is freely eliminable and its presence leaks that the answer
+  // is small.
+  const isCenteredWindow = sortedChoices.length === 5
+    && sortedChoices.every((choice, index) => choice === correct - 2 + index);
+  const svgPolygonCount = question.prompt.figure.svg.match(/<polygon\b/gu)?.length ?? 0;
   const checks = [
     check("connected", structure.isConnected()),
     check("supported", structure.isSupported()),
     check("irregular-footprint", footprint.hasGap && footprint.density <= 0.9),
     check("height-variation", footprint.distinctHeights >= 2),
+    check("target-range", target >= 1 && target <= 5),
     check("nonzero-answer", correct > 0),
     check("five-choices", question.choices.length === 5),
     check("unique-choices", new Set(question.choices).size === 5),
+    check(
+      "choices-in-range",
+      question.choices.every(
+        (choice) => Number.isInteger(choice) && choice >= 1 && choice <= structure.size,
+      ),
+    ),
+    check("choice-set-not-centered-window", !isCenteredWindow),
     check("exactly-one-answer", matches.length === 1),
     check("correct-index", matches[0] === question.correctChoiceIndex),
     check("shared-figure-id", question.prompt.figure.id.length > 0),
     check("renderable", question.prompt.figure.svg.startsWith("<svg")),
+    // The SVG must contain exactly the visible faces: a fully covered face
+    // left in the file leaks hidden geometry to anyone inspecting the SVG.
+    check("svg-visible-face-count", svgPolygonCount === visibleVoxelFaces(structure).length),
+    // No whole column may be removable/addable (inside the footprint
+    // bounding box) without changing the silhouette while counts change.
+    check("no-hidden-column-ablation", passesColumnAblation(structure)),
   ];
   return { passed: checks.every(({ passed }) => passed), checks, matchingChoiceIndices: matches };
 };

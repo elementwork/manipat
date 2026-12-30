@@ -516,3 +516,52 @@ export const createOrthographicView = (
 
   return canonicalizeOrthographicView(frame, visible, hidden);
 };
+
+export interface LogicalEdgeVisibility {
+  readonly edgeId: string;
+  /** Edge endpoints in model coordinates. */
+  readonly a: Vec3;
+  readonly b: Vec3;
+  readonly length: number;
+  /** Fraction of sampled points along the edge visible from the frame camera. */
+  readonly visibleFraction: number;
+}
+
+/**
+ * Measures, per logical (crease) edge, what fraction of its length is visible
+ * from the frame's camera, by ray-testing sample points against the mesh.
+ *
+ * This is the measurement behind Aperture pictorial viewpoint selection: the
+ * generator scores each candidate spin by how much of the target silhouette's
+ * defining edges are visible in the pictorial drawing, instead of always
+ * using one fixed azimuth that can hide the decisive feature on the back side
+ * (audit P0-3). It is an edge-level proxy, not semantic-feature visibility:
+ * mesh groups/provenance do not currently map triangles to named features.
+ */
+export const measureLogicalEdgeVisibility = (
+  mesh: CanonicalMesh,
+  frame: ProjectionFrame,
+  samplesPerEdge = 8,
+): readonly LogicalEdgeVisibility[] => {
+  const topology = extractLogicalTopology(mesh);
+  const dimensions = mesh.bounds.max.map((maximum, index) => maximum - (mesh.bounds.min[index] ?? 0));
+  const rayLength = Math.hypot(...dimensions) * 3 + 1;
+  const triangleGrid = prepareTriangleGrid(mesh, frame);
+  const samples = Math.max(1, Math.floor(samplesPerEdge));
+  return topology.edges.map((edge) => {
+    const { a, b } = edge.vertices;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    let visibleSamples = 0;
+    for (let sample = 0; sample < samples; sample += 1) {
+      const point = pointAt(a, b, (sample + 0.5) / samples);
+      if (isVisible(triangleGrid, point, frame, rayLength)) visibleSamples += 1;
+    }
+    return {
+      edgeId: edge.id,
+      a,
+      b,
+      length,
+      visibleFraction: visibleSamples / samples,
+    };
+  });
+};

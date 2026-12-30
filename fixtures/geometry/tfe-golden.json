@@ -1,42 +1,42 @@
 {
   "cube": [
-    { "viewFingerprint": "6bfad0ecfbe2a185", "svgFingerprint": "c7a3dc03f44b1e4c" },
-    { "viewFingerprint": "e029ca443b8c2ec5", "svgFingerprint": "24da395712e02e62" },
-    { "viewFingerprint": "ecc7f266ede37849", "svgFingerprint": "53a2981ec784bf72" }
+    { "viewFingerprint": "6bfad0ecfbe2a185", "svgFingerprint": "4808212cc4b72bb6" },
+    { "viewFingerprint": "e029ca443b8c2ec5", "svgFingerprint": "92e66e4dd9a33b48" },
+    { "viewFingerprint": "ecc7f266ede37849", "svgFingerprint": "7b7c1ea34a72b138" }
   ],
   "stepped-block": [
-    { "viewFingerprint": "756dd6887731a274", "svgFingerprint": "fb9df0a26f0ac525" },
-    { "viewFingerprint": "c856cd8a84728edf", "svgFingerprint": "dea2f2226c1e5796" },
-    { "viewFingerprint": "ca4a7f700d84790c", "svgFingerprint": "d212cb6b0e8fd915" }
+    { "viewFingerprint": "756dd6887731a274", "svgFingerprint": "f279e5632ed4c56b" },
+    { "viewFingerprint": "c856cd8a84728edf", "svgFingerprint": "d4a07d0c3f824214" },
+    { "viewFingerprint": "ca4a7f700d84790c", "svgFingerprint": "560d29db3e882f6b" }
   ],
   "through-hole-block": [
-    { "viewFingerprint": "a29d7dd8b59e800d", "svgFingerprint": "bf4d86aaadcc685a" },
-    { "viewFingerprint": "653b53fe702d7aa1", "svgFingerprint": "62af70aa121cf16a" },
-    { "viewFingerprint": "23319d236c7c8bf1", "svgFingerprint": "2d4de8d7d640792c" }
+    { "viewFingerprint": "a29d7dd8b59e800d", "svgFingerprint": "63a9d6aa2b22f87c" },
+    { "viewFingerprint": "653b53fe702d7aa1", "svgFingerprint": "49e91c2049ae4f40" },
+    { "viewFingerprint": "23319d236c7c8bf1", "svgFingerprint": "bf8279836108381a" }
   ],
   "slotted-block": [
-    { "viewFingerprint": "fcc3b8c3fa54d6e7", "svgFingerprint": "1cb2376c66a6d85e" },
-    { "viewFingerprint": "a65ee92d5e9e504d", "svgFingerprint": "822f423b6249dd9b" },
-    { "viewFingerprint": "272caddb54cf60f7", "svgFingerprint": "6b576bdb0846b6a6" }
+    { "viewFingerprint": "fcc3b8c3fa54d6e7", "svgFingerprint": "9395f886fd9e1618" },
+    { "viewFingerprint": "a65ee92d5e9e504d", "svgFingerprint": "728f6ae8a87203b1" },
+    { "viewFingerprint": "272caddb54cf60f7", "svgFingerprint": "8f23b4c4a130dd40" }
   ],
   "wedge": [
-    { "viewFingerprint": "2199761573c1e46f", "svgFingerprint": "bffc4cc3c26e98d2" },
-    { "viewFingerprint": "48dd63cabcb28603", "svgFingerprint": "414b6b776bb7f2bd" },
-    { "viewFingerprint": "28293c3c3ec3f12f", "svgFingerprint": "2b6d7a2a3670fa40" }
+    { "viewFingerprint": "2199761573c1e46f", "svgFingerprint": "1507be44961f1f2c" },
+    { "viewFingerprint": "48dd63cabcb28603", "svgFingerprint": "3104ddd0f6da47fb" },
+    { "viewFingerprint": "e9f4407780c81ca1", "svgFingerprint": "87ea6599b6301cfa" }
   ],
   "cylinder-on-block": [
-    { "viewFingerprint": "6f49dbac8d99ee1f", "svgFingerprint": "43d622e9616aeef9" },
-    { "viewFingerprint": "f0c65cf239e3c751", "svgFingerprint": "799964728ab80af6" },
-    { "viewFingerprint": "29d80f89261a4453", "svgFingerprint": "a9b1dd7b88f5ccfb" }
+    { "viewFingerprint": "6f49dbac8d99ee1f", "svgFingerprint": "7a22d7aca8eccaaf" },
+    { "viewFingerprint": "f0c65cf239e3c751", "svgFingerprint": "c948c824689b6c44" },
+    { "viewFingerprint": "29d80f89261a4453", "svgFingerprint": "8dea3543afe8537d" }
   ],
   "compound-notch": [
-    { "viewFingerprint": "7e71d0e59987e235", "svgFingerprint": "01ac2d6b5ac4b1b3" },
-    { "viewFingerprint": "8dde8b621e185224", "svgFingerprint": "a90e4171b8de4829" },
-    { "viewFingerprint": "3b7e43ec211b923d", "svgFingerprint": "0eee6c4ef6014678" }
+    { "viewFingerprint": "7e71d0e59987e235", "svgFingerprint": "f54246be0a80e54d" },
+    { "viewFingerprint": "8dde8b621e185224", "svgFingerprint": "b1ee06227362d27f" },
+    { "viewFingerprint": "3b7e43ec211b923d", "svgFingerprint": "68a166f17e4a54f2" }
   ],
   "blind-recess": [
-    { "viewFingerprint": "a50dc3b32cbbfe0b", "svgFingerprint": "5ed03c75a14ad3f3" },
-    { "viewFingerprint": "5389593688b638e1", "svgFingerprint": "7abbab55f9849cee" },
-    { "viewFingerprint": "9b3c3ce2cef57185", "svgFingerprint": "d794731cabdb3b91" }
+    { "viewFingerprint": "a50dc3b32cbbfe0b", "svgFingerprint": "cdefb94bef9ec391" },
+    { "viewFingerprint": "5389593688b638e1", "svgFingerprint": "5a37ce31a3683294" },
+    { "viewFingerprint": "9b3c3ce2cef57185", "svgFingerprint": "baa16f3c056d760b" }
   ]
 }

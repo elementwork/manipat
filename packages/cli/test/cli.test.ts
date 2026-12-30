@@ -20,9 +20,12 @@ describe("offline CLI", () => {
   it("generates, validates, and rebuilds runtime payloads for a six-category offline set", async () => {
     const first = path.join(await mkdtemp(path.join(tmpdir(), "manipat-cli-first-")), "exam.html");
     const second = path.join(await mkdtemp(path.join(tmpdir(), "manipat-cli-second-")), "exam.html");
+    // --solutions full: validate/viewer below need the canonical embedded
+    // questions; the default --solutions none file is stripped of answers.
     const argumentsFor = (output: string) => [
       cli, "generate", "categories", "--categories", "aperture,tfe,angle,paper,cubes,form",
       "--count", "1", "--seed", "cli-offline", "--difficulty", "2-4",
+      "--solutions", "full",
       "--offline", "--workers", "2", "--quiet", "--output", output,
     ];
     await execFileAsync(process.execPath, argumentsFor(first));
