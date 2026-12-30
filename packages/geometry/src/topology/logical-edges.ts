@@ -62,19 +62,30 @@ const triangleVertices = (
  * Manifold/CSG output can contain zero-area triangles at coincident boolean
  * boundaries. They carry no face or crease information and must not make the
  * projection pipeline fail while normalizing a zero-length cross product.
+ *
+ * The degenerate threshold is relative to the model scale: positions are
+ * Float32, whose quantization step is ~6e-8 of the coordinate magnitude, so a
+ * triangle whose doubled area is below (scale * 1e-7)^2 is indistinguishable
+ * from zero-area noise. An absolute threshold would classify the same solid
+ * differently when scaled by 0.1 or 10.
  */
-const triangleNormal = (mesh: CanonicalMesh, triangleId: number): Vec3 => {
+const triangleNormal = (
+  mesh: CanonicalMesh,
+  triangleId: number,
+  degenerateCrossLength: number,
+): Vec3 => {
   const [ai, bi, ci] = triangleVertices(mesh, triangleId);
   const a = vertex(mesh, ai);
   const raw = cross3(subtract3(vertex(mesh, bi), a), subtract3(vertex(mesh, ci), a));
   const length = Math.hypot(raw[0], raw[1], raw[2]);
-  return length <= EPS.length
+  return length <= degenerateCrossLength
     ? [0, 0, 0]
     : [raw[0] / length, raw[1] / length, raw[2] / length];
 };
 
+/** Normals are either exactly zero (degenerate) or unit length. */
 const isDegenerateNormal = ([x, y, z]: Vec3): boolean =>
-  Math.hypot(x, y, z) <= EPS.length;
+  Math.hypot(x, y, z) <= 0.5;
 
 const edgeKey = (a: number, b: number): string => a < b ? `${a}:${b}` : `${b}:${a}`;
 
@@ -114,14 +125,33 @@ const featureIdsForTriangles = (
   return [...ids].sort();
 };
 
-/** Builds logical faces and crease boundaries while suppressing mesh diagonals/facets. */
+/**
+ * Builds logical faces (coplanar triangle groups) and every edge that is not
+ * internal to one coplanar group.
+ *
+ * The topology layer deliberately does NOT delete edges by crease angle:
+ * shallow facet edges of a polygonized cylinder include the true view
+ * silhouette, which only the projection layer can recognize (adjacent face
+ * normals straddling the view direction). Angle-based suppression of shallow
+ * creases therefore lives in the display layer (`createOrthographicView`),
+ * which exempts silhouettes. The only edges suppressed here are coplanar
+ * triangulation diagonals (both uses in the same logical face).
+ *
+ * `creaseAngleDegrees` is retained for signature compatibility and ignored.
+ */
 export const extractLogicalTopology = (
   mesh: CanonicalMesh,
   creaseAngleDegrees = 20,
 ): LogicalTopology => {
+  void creaseAngleDegrees;
+  const dimensions = mesh.bounds.max.map(
+    (maximum, index) => maximum - (mesh.bounds.min[index] ?? 0),
+  );
+  const modelScale = Math.hypot(...dimensions);
+  const degenerateCrossLength = (modelScale * 1e-7) ** 2;
   const triangleNormals = Array.from(
     { length: mesh.triangleCount },
-    (_, triangleId) => triangleNormal(mesh, triangleId),
+    (_, triangleId) => triangleNormal(mesh, triangleId, degenerateCrossLength),
   );
   const validTriangleIds = Array.from({ length: mesh.triangleCount }, (_, triangleId) => triangleId)
     .filter((triangleId) => {
@@ -174,7 +204,6 @@ export const extractLogicalTopology = (
     return face;
   });
 
-  const creaseCosine = Math.cos(creaseAngleDegrees * Math.PI / 180);
   const edges: LogicalEdge[] = [];
   for (const [key, uses] of [...edgeUses.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     const first = uses[0];
@@ -183,13 +212,10 @@ export const extractLogicalTopology = (
       const face = faceByTriangle.get(triangleId);
       return face === undefined ? [] : [face];
     }))];
+    // Suppress only coplanar triangulation diagonals: an edge whose two
+    // triangle uses belong to the same logical (coplanar) face. Every other
+    // edge is kept regardless of crease angle; see the doc comment above.
     if (adjacentFaces.length === 1 && uses.length === 2) continue;
-    if (uses.length === 2) {
-      const firstNormal = triangleNormals[uses[0]?.triangleId ?? 0];
-      const secondNormal = triangleNormals[uses[1]?.triangleId ?? 0];
-      if (firstNormal !== undefined && secondNormal !== undefined
-        && dot3(firstNormal, secondNormal) > creaseCosine) continue;
-    }
     const sourceFeatureIds = [...new Set(adjacentFaces.flatMap(({ sourceFeatureIds }) => sourceFeatureIds))].sort();
     edges.push({
       id: `edge-${key}`,

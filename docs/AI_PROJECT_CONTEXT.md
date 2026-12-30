@@ -895,6 +895,17 @@ exact orthogonal-solid SAT check for axis-aligned views. Every distractor
 must carry a named inconsistency reason; slanted/curved views get
 correspondence checks only (necessary, not sufficient).
 
+Batch 3 (2026-12-30): shared geometry precision. Hidden-line classification
+computes exact visible intervals per logical edge (affine half-plane/depth
+interval intersection per occluding triangle), replacing subdivision
+sampling; projected segments are canonicalized as an arrangement (split at
+crossings/T junctions/collinear overlaps, solid-wins interval subtraction,
+segmentation- and scale-invariant fingerprints, idempotent, no
+micro-segments). Topology no longer deletes shallow creases; display
+suppression exempts true silhouettes before applying the 32° crease
+threshold. Cylinders use ≥32 segments (chord deviation ≤0.5%r). Tolerances
+are scale-relative (`scale * 1e-7`).
+
 ## 16.3 Angle
 
 Truth:
