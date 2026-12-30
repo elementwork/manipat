@@ -858,7 +858,14 @@ spin hides too much of the decisive outline are rejected.
 Decision (2026-12-30): in-plane rotation and mirror/inverse variants of the
 correct silhouette are equivalent correct openings (arbitrary rotation
 before entering, entry from either direction) and must never be distractors.
-Full equivalence checking lands in batch 2; do not hard-code the opposite.
+Implemented in batch 2 (2026-12-30): the independent solver rebuilds the
+object from template id + seed, recomputes all 6 principal projections and
+judges each choice exact (congruent under rotation/reflection) and
+containing (a principal projection fits inside it); a valid question has
+exactly one of each, the same index. Solvers never read
+`targetFingerprint`/`correctChoiceIndex`. Synchronous validation cannot
+detect a zero-solution Aperture question — use `PatEngine.validateAsync`
+(CLI validate and batch generation already do).
 
 Harder bands use richer multi-feature source geometry and higher projection complexity.
 
@@ -880,6 +887,13 @@ strict orthographic front/top/right-end views
 Visible edges are solid; hidden edges dashed.
 
 Distractors should remain coherent plausible projections rather than arbitrary line corruption.
+
+Batch 2 (2026-12-30): the independent solver proves each choice consistent
+or inconsistent with the given views from presented segments only —
+shared-axis extent alignment, bidirectional segment correspondence, and an
+exact orthogonal-solid SAT check for axis-aligned views. Every distractor
+must carry a named inconsistency reason; slanted/curved views get
+correspondence checks only (necessary, not sufficient).
 
 ## 16.3 Angle
 
@@ -905,6 +919,10 @@ while folded; unfolding mirror-completes it into a complete round hole. The
 final answer pattern contains complete holes only, never half-holes.
 Implementation is batch 4; until then punches stay at grid centers.
 
+Batch 2 (2026-12-30): the independent solver reverse-unfolds from the
+presented fold sequence + punch positions only (footprint-aware preimages,
+no fingerprint/answer fields); exactly one choice must match its hole set.
+
 ## 16.5 Cube Counting
 
 Truth:
@@ -926,6 +944,14 @@ logical polyhedron + valid 2D net + face adjacency/orientation/chirality
 ```
 
 Do not determine foldability from rendered answer images.
+
+Batch 2 (2026-12-30): fold convention is **fold into the screen, printed
+side out** (interior on the unprinted side; the outward-fold mirror is
+rejected). The independent solver reconstructs foldability from net
+geometry + presented choice vertices only (face congruence with orientation,
+hinge gluing, closed oriented surface, chirality). Patterns are not solver
+input yet: patterned questions fail closed, and achiral mirrors genuinely
+fold, so mirror distractors require patterns first (batch 4).
 
 ---
 

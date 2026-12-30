@@ -2,6 +2,7 @@ import type { PatQuestionType } from "@manipat/core";
 import { generateAngleQuestion, validateAngleQuestion } from "@manipat/pat-angle";
 import {
   ApertureGenerator,
+  solveApertureWithKernel,
   validateApertureQuestion,
 } from "@manipat/pat-aperture";
 import {
@@ -20,7 +21,7 @@ import {
   TfeGenerator,
   validateTfeQuestion,
 } from "@manipat/pat-view-recognition";
-import { createManifoldKernel } from "@manipat/geometry";
+import { createManifoldKernel, type GeometryKernel } from "@manipat/geometry";
 import type {
   AnyPatQuestion,
   DifficultyBand,
@@ -45,6 +46,7 @@ export class PatEngine {
   readonly #aperture: ApertureGenerator | undefined;
   readonly #tfe: TfeGenerator | undefined;
   #spatialGeneratorsPromise: Promise<SpatialGenerators> | undefined;
+  #kernelPromise: Promise<GeometryKernel> | undefined;
 
   public constructor(
     aperture?: ApertureGenerator,
@@ -61,7 +63,8 @@ export class PatEngine {
       return { aperture: this.#aperture, tfe: this.#tfe };
     }
 
-    this.#spatialGeneratorsPromise ??= createManifoldKernel().then((kernel) => ({
+    this.#kernelPromise ??= createManifoldKernel();
+    this.#spatialGeneratorsPromise ??= this.#kernelPromise.then((kernel) => ({
       aperture: this.#aperture ?? new ApertureGenerator(kernel),
       tfe: this.#tfe ?? new TfeGenerator(kernel),
     }));
@@ -126,6 +129,29 @@ export class PatEngine {
         default: return question satisfies never;
       }
     })();
+    return {
+      passed: validation.passed,
+      type: question.type,
+      failures: validation.checks.filter(({ passed }) => !passed).map(({ id }) => id),
+    };
+  }
+
+  /**
+   * Full validation including the independent Aperture solver, which needs
+   * the geometry kernel to rebuild the object from its model parameters.
+   * The synchronous {@link validate} cannot detect a zero-solution Aperture
+   * question; persisted-question workflows must use this path.
+   */
+  public async validateAsync(question: AnyPatQuestion): Promise<UnifiedValidationResult> {
+    if (question.type !== "aperture") return this.validate(question);
+    this.#kernelPromise ??= createManifoldKernel();
+    const kernel = await this.#kernelPromise;
+    const solution = solveApertureWithKernel(kernel, {
+      templateId: question.templateId,
+      seed: question.seed,
+      choices: question.choices.map(({ silhouette }) => silhouette),
+    });
+    const validation = validateApertureQuestion(question, solution);
     return {
       passed: validation.passed,
       type: question.type,

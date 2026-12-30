@@ -25,6 +25,25 @@ describe("unified question engine and storage", () => {
     }
   });
 
+  it("validateAsync catches a zero-solution aperture question", async () => {
+    const engine = await createPatEngine();
+    const question = await engine.generate({ type: "aperture", seed: "engine:aperture", difficulty: 3 });
+    if (question.type !== "aperture") throw new Error("expected aperture question");
+    expect(await engine.validateAsync(question)).toMatchObject({ passed: true, type: "aperture" });
+    // Replace the correct silhouette with a distractor's: no choice is exact.
+    const distractor = question.choices.find((_, index) => index !== question.correctChoiceIndex);
+    if (distractor === undefined) throw new Error("expected a distractor choice");
+    const broken = {
+      ...question,
+      choices: question.choices.map((choice, index) => (
+        index === question.correctChoiceIndex ? { ...choice, silhouette: distractor.silhouette } : choice
+      )),
+    };
+    const result = await engine.validateAsync(broken);
+    expect(result.passed).toBe(false);
+    expect(result.failures).toContain("solver-exactly-one");
+  });
+
   it("batches, deduplicates, and persists deterministic JSONL plus assets", async () => {
     const engine = await createPatEngine();
     const categories = Object.fromEntries(PAT_CATEGORIES.map((type) => [type, 2]));

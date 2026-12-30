@@ -103,10 +103,21 @@ const hasSharedDisplayScale = (question: FormDevelopmentQuestion): boolean => {
     ));
 };
 
+/**
+ * Rendered-choice identity with the per-choice letter removed. Comparing raw
+ * SVG strings was vacuous because every title/aria-label carries its choice
+ * letter (audit P0-8); two choices drawing the same solid must fail here.
+ */
+const renderedChoiceKey = (svg: string): string => svg
+  .replace(/<title>[^<]*<\/title>/gu, "<title/>")
+  .replace(/aria-label="[^"]*"/gu, "aria-label=\"\"");
+
 export const validateFormDevelopmentQuestion = (
   question: FormDevelopmentQuestion,
 ): FormDevelopmentValidationResult => {
   const net = verifyNet(question.prompt.polyhedron, question.prompt.net);
+  // Independent fold reconstruction from presentation geometry only: the
+  // matching choices are exactly those that can be folded from the net.
   const matches = solveFormDevelopmentQuestion(question);
   const sourceVertices = question.prompt.polyhedron.vertices;
   const geometricModel = usesDimensionalGeometry(question);
@@ -126,12 +137,23 @@ export const validateFormDevelopmentQuestion = (
     check("choice-geometry", !geometricModel || question.choices.every(
       ({ vertices }) => vertices !== undefined && vertices.length === sourceVertices.length)),
     check("unique-choices", new Set(question.choices.map(({ fingerprint }) => fingerprint)).size === 4),
-    check("unique-rendered-choices", new Set(question.choices.map(({ svg }) => svg)).size === question.choices.length),
+    check("unique-rendered-choices", new Set(question.choices.map(({ svg }) => renderedChoiceKey(svg))).size === question.choices.length),
     check("meaningful-geometric-separation", !geometricModel || question.choices.every((_, index) =>
       index === question.correctChoiceIndex || (separations[index] ?? 0) >= 0.055)),
     check("pairwise-geometric-separation", !geometricModel || pairwiseSeparated),
+    // Exactly one choice folds from the net, it is the recorded answer, and
+    // every distractor is genuinely non-foldable under the solver (a second
+    // foldable choice or a foldable distractor fails validation).
     check("exactly-one-answer", matches.length === 1),
     check("correct-index", matches[0] === question.correctChoiceIndex),
+    check("distractors-not-foldable", question.choices.every((_, index) =>
+      index === question.correctChoiceIndex || !matches.includes(index))),
+    // Solver scope boundary: face markings are not judged yet, so a marked
+    // question cannot be certified unique and fails closed until the
+    // marking-aware solver lands.
+    check("pattern-free-solver-scope",
+      question.prompt.net.faces.every(({ pattern }) => pattern === undefined)
+      && question.choices.every(({ patterns }) => Object.keys(patterns).length === 0)),
     check("renderable", question.prompt.svg.startsWith("<svg") && question.choices.every(({ svg }) => svg.startsWith("<svg"))),
     check("shared-display-scale", hasSharedDisplayScale(question)),
   ];

@@ -94,13 +94,17 @@ export class TfeGenerator {
     const missingPool = eligibleMissingViews.length > 0 ? eligibleMissingViews : rankedViews.slice(0, 1);
     const missingView = random.fork("missing-view").pick(missingPool);
     const correct = views[missingView];
-    const referenceViews = VIEW_NAMES.filter((name) => name !== missingView).map((name) => views[name]);
-    const distractors = generateTfeDistractors(correct, referenceViews);
+    const givenNames = VIEW_NAMES.filter((name) => name !== missingView);
+    // Distractor admission (batch 2): only candidates the independent
+    // solver proves inconsistent with these given views are emitted.
+    const distractors = generateTfeDistractors(correct, {
+      givenViews: givenNames.map((name) => ({ name, view: views[name] })),
+      missingView,
+    });
     const rawChoices = random.fork("choice-order").shuffle([
       { view: correct },
       ...distractors,
     ]);
-    const givenNames = VIEW_NAMES.filter((name) => name !== missingView);
     // One shared viewBox for given views and choices together: a single
     // model-unit-to-display scale for the whole question, so dimensional
     // correspondence (and dimension-change distractors) can be judged
@@ -186,7 +190,7 @@ export class TfeGenerator {
         targetInformation: information(correct),
         totalProjectionInformation: totalInformation,
         projectionSubdivisions: TFE_SUBDIVISIONS,
-        distractorModel: "missing-view-semantic-v3",
+        distractorModel: "missing-view-semantic-v4-solver-admission",
         // Shared display-scale contract: identical viewBox on given views
         // and choices, 1 SVG unit = 1 model unit (see render.ts).
         displayScale: TFE_DISPLAY_SCALE,

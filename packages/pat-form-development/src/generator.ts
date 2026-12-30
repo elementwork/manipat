@@ -16,6 +16,7 @@ import {
   renderNet,
   sharedFormViewBoxes,
 } from "./render.js";
+import { createNetFoldSolver } from "./solver.js";
 import type {
   FormDevelopmentChoice,
   FormDevelopmentQuestion,
@@ -237,12 +238,17 @@ const deformations = (
   ];
 };
 
+type Deformation = {
+  readonly vertices: readonly Vec3[];
+  readonly mutation: string;
+};
+
 const selectDeformations = (
   vertices: readonly Vec3[],
+  pool: readonly Deformation[],
   random: RandomSource,
-  difficulty: 1 | 2 | 3 | 4 | 5,
-): readonly { readonly vertices: readonly Vec3[]; readonly mutation: string }[] => {
-  const candidates = random.fork("candidate-order").shuffle(deformations(vertices, difficulty));
+): readonly Deformation[] => {
+  const candidates = random.fork("candidate-order").shuffle(pool);
   const validTriples: Array<readonly [typeof candidates[number], typeof candidates[number], typeof candidates[number]]> = [];
   for (let first = 0; first < candidates.length; first += 1) {
     for (let second = first + 1; second < candidates.length; second += 1) {
@@ -277,7 +283,39 @@ export const generateFormDevelopmentQuestion = (
   const patterns = {};
   const targetFingerprint = choiceFingerprint(polyhedron.id, polyhedron.vertices);
 
-  const wrong = selectDeformations(polyhedron.vertices, random.fork("geometry-distractors"), difficulty);
+  // Generation-side rejection under the independent fold solver: the
+  // intended solid must fold from the presented net, and every distractor
+  // candidate must be genuinely non-foldable (not merely geometrically
+  // separated). A deformation that the solver can still fold — for example
+  // one that is equivalent to the intended solid under the unmarked-face
+  // decision boundary — is removed from the pool before selection; if
+  // fewer than three survive, generation fails for this seed instead of
+  // emitting a question with a second foldable choice.
+  const foldSolver = createNetFoldSolver(net);
+  const intended = foldSolver.analyze({
+    vertices: polyhedron.vertices,
+    chirality: "original",
+  });
+  if (!intended.foldable) {
+    throw new Error(
+      `Form development net does not fold into its solid for ${seed}: ${intended.reason}`,
+    );
+  }
+  const deformationPool = deformations(polyhedron.vertices, difficulty)
+    .filter((candidate) => !foldSolver.analyze({
+      vertices: candidate.vertices,
+      chirality: "original",
+    }).foldable);
+  if (deformationPool.length < 3) {
+    throw new Error(
+      `Could not create three non-foldable form-development distractors for ${seed}`,
+    );
+  }
+  const wrong = selectDeformations(
+    polyhedron.vertices,
+    deformationPool,
+    random.fork("geometry-distractors"),
+  );
   const raw = [
     { vertices: polyhedron.vertices },
     ...wrong,

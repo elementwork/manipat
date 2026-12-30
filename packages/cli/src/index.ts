@@ -309,7 +309,9 @@ const validateCommand = async (parsed: ParsedArguments): Promise<void> => {
     throw new CliError(error.message, EXIT.validation);
   }
   const engine = await createPatEngine();
-  const results = questions.map((question) => ({ id: question.id, ...engine.validate(question) }));
+  const results = await Promise.all(questions.map(async (question) => (
+    { id: question.id, ...await engine.validateAsync(question) }
+  )));
   const passed = results.every((result) => result.passed);
   process.stdout.write(`${canonicalStringify({ passed, questionCount: questions.length, results } as unknown as JsonValue)}\n`);
   if (!passed) throw new CliError("Validation failed", EXIT.validation);

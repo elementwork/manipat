@@ -6,6 +6,8 @@ import {
   paperPanelCount,
   reflectPoint,
   renderFoldStep,
+  solvePaperFoldingHoles,
+  solvePaperFoldingQuestion,
   validatePaperFoldingQuestion,
   type PaperFoldingQuestion,
 } from "../src/index.js";
@@ -142,4 +144,136 @@ describe("paper folding", () => {
       }
     }
   }, 60_000);
+});
+
+describe("independent reverse-unfold solver", () => {
+  const centerRightLeft = {
+    id: "center-right-left",
+    line: { point: [2, 0] as const, unitDirection: [0, 1] as const },
+    movingSide: -1 as const,
+  };
+  const quarterRightIn = {
+    id: "quarter-right-in",
+    line: { point: [3, 0] as const, unitDirection: [0, 1] as const },
+    movingSide: -1 as const,
+  };
+  const centerTopBottom = {
+    id: "center-top-bottom",
+    line: { point: [0, 2] as const, unitDirection: [1, 0] as const },
+    movingSide: 1 as const,
+  };
+  const diagonalUpperLower = {
+    id: "diagonal-upper-lower",
+    line: {
+      point: [0, 0] as const,
+      unitDirection: [Math.SQRT1_2, Math.SQRT1_2] as const,
+    },
+    movingSide: 1 as const,
+  };
+
+  it("reverse-unfolds hand-computed cases from folds and punches only", () => {
+    // Center fold: punch through both layers mirrors to the other half.
+    expect(solvePaperFoldingHoles({ folds: [centerRightLeft], punches: [[0.5, 0.5]] }))
+      .toEqual([[0.5, 0.5], [3.5, 0.5]]);
+    // Quarter fold, punch in the single-layer region: no mirrored hole is
+    // invented where the flap never reached.
+    expect(solvePaperFoldingHoles({ folds: [quarterRightIn], punches: [[0.5, 0.5]] }))
+      .toEqual([[0.5, 0.5]]);
+    // Quarter fold, punch through the doubled column.
+    expect(solvePaperFoldingHoles({ folds: [quarterRightIn], punches: [[2.5, 0.5]] }))
+      .toEqual([[2.5, 0.5], [3.5, 0.5]]);
+    // Two center folds compound to four layers.
+    expect(solvePaperFoldingHoles({
+      folds: [centerRightLeft, centerTopBottom],
+      punches: [[0.5, 0.5]],
+    })).toEqual([[0.5, 0.5], [3.5, 0.5], [0.5, 3.5], [3.5, 3.5]]);
+    // Diagonal fold mirrors across y = x.
+    expect(solvePaperFoldingHoles({ folds: [diagonalUpperLower], punches: [[1.5, 0.5]] }))
+      .toEqual([[1.5, 0.5], [0.5, 1.5]]);
+  });
+
+  it("mirror-completes a punch centered on a fold line into one hole", () => {
+    // Point-level half-hole semantics: the punch is its own mirror image,
+    // so unfolding yields exactly one complete hole, not a mirrored pair.
+    // (Punch placement on fold lines itself is a later batch.)
+    expect(solvePaperFoldingHoles({ folds: [centerRightLeft], punches: [[2, 0.5]] }))
+      .toEqual([[2, 0.5]]);
+  });
+
+  it("rejects a punch that misses the folded paper", () => {
+    // x = 3.5 was folded away by the quarter fold; no paper is there.
+    expect(() => solvePaperFoldingHoles({ folds: [quarterRightIn], punches: [[3.5, 0.5]] }))
+      .toThrow(RangeError);
+  });
+
+  it("does not depend on any answer field", () => {
+    const question = generatePaperFoldingQuestion("solver-independence", 4);
+    const stripped = {
+      prompt: { folds: question.prompt.folds, punches: question.prompt.punches },
+      choices: question.choices.map(({ holes }) => ({ holes })),
+    };
+    expect(solvePaperFoldingQuestion(stripped)).toEqual([question.correctChoiceIndex]);
+    expect(solvePaperFoldingHoles(stripped.prompt))
+      .toEqual(question.choices[question.correctChoiceIndex]!.holes);
+
+    // Tampering every answer-bearing field leaves the solver result intact:
+    // its input type does not even carry them.
+    const tampered: PaperFoldingQuestion = {
+      ...question,
+      correctChoiceIndex: (question.correctChoiceIndex + 1) % question.choices.length,
+      fingerprints: { ...question.fingerprints, pattern: "tampered" },
+      choices: question.choices.map((choice) => ({ ...choice, fingerprint: "tampered" })),
+      explanation: { ...question.explanation, finalHoles: [], punchLayers: {} },
+    };
+    expect(solvePaperFoldingQuestion({
+      prompt: { folds: tampered.prompt.folds, punches: tampered.prompt.punches },
+      choices: tampered.choices.map(({ holes }) => ({ holes })),
+    })).toEqual([question.correctChoiceIndex]);
+  });
+
+  it("validator fails when a second choice duplicates the correct pattern", () => {
+    const question = generatePaperFoldingQuestion("solver-multi-solution", 3);
+    const otherIndex = (question.correctChoiceIndex + 1) % question.choices.length;
+    // Copy only the hole pattern, leaving the stale fingerprint in place:
+    // a fingerprint-matching solver would miss this, the geometric one must not.
+    const duplicated: PaperFoldingQuestion = {
+      ...question,
+      choices: question.choices.map((choice, index) => index === otherIndex
+        ? { ...choice, holes: question.choices[question.correctChoiceIndex]!.holes }
+        : choice),
+    };
+    const validation = validatePaperFoldingQuestion(duplicated);
+    expect(validation.passed).toBe(false);
+    expect(validation.matchingChoiceIndices).toHaveLength(2);
+    expect(validation.checks.find(({ id }) => id === "exactly-one-answer")?.passed).toBe(false);
+  });
+
+  it("validator fails when no choice matches the solver hole set", () => {
+    const question = generatePaperFoldingQuestion("solver-no-solution", 3);
+    const correctHoles = question.choices[question.correctChoiceIndex]!.holes;
+    const broken: PaperFoldingQuestion = {
+      ...question,
+      choices: question.choices.map((choice, index) => index === question.correctChoiceIndex
+        ? { ...choice, holes: correctHoles.slice(1) }
+        : choice),
+    };
+    const validation = validatePaperFoldingQuestion(broken);
+    expect(validation.passed).toBe(false);
+    expect(validation.matchingChoiceIndices).toEqual([]);
+    expect(validation.checks.find(({ id }) => id === "exactly-one-answer")?.passed).toBe(false);
+    expect(validation.checks.find(({ id }) => id === "correct-index")?.passed).toBe(false);
+  });
+
+  it("validator fails when the annotated answer disagrees with the solver", () => {
+    const question = generatePaperFoldingQuestion("solver-wrong-index", 3);
+    const mislabeled: PaperFoldingQuestion = {
+      ...question,
+      correctChoiceIndex: (question.correctChoiceIndex + 1) % question.choices.length,
+    };
+    const validation = validatePaperFoldingQuestion(mislabeled);
+    expect(validation.passed).toBe(false);
+    expect(validation.matchingChoiceIndices).toEqual([question.correctChoiceIndex]);
+    expect(validation.checks.find(({ id }) => id === "exactly-one-answer")?.passed).toBe(true);
+    expect(validation.checks.find(({ id }) => id === "correct-index")?.passed).toBe(false);
+  });
 });

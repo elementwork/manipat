@@ -5,7 +5,7 @@ import {
   silhouetteFingerprint,
   type CanonicalSection2D,
 } from "@manipat/geometry";
-import { apertureContains } from "./solver.js";
+import { apertureCanContain, silhouetteEquivalent } from "./solver.js";
 import type { ApertureDistractorReason } from "./types.js";
 
 export interface ApertureDistractor {
@@ -164,7 +164,15 @@ const admitCandidates = (
   for (const candidate of candidates) {
     const fingerprint = silhouetteFingerprint(candidate.silhouette);
     if (fingerprints.has(fingerprint)) continue;
-    if (validPrincipalProjections.some((projection) => apertureContains(candidate.silhouette, projection))) continue;
+    // Reject any candidate the object could actually pass through: congruent
+    // to a principal projection under rotation/reflection (subsumed by
+    // containment), or able to contain one at some placement. The previous
+    // fixed-placement vertex-only check let rotated/translated fits through,
+    // producing a second defensible answer. Opposite principal directions
+    // are mirror images, so checking the three stored projections with
+    // reflection allowed covers all six directions.
+    if (validPrincipalProjections.some((projection) =>
+      apertureCanContain(candidate.silhouette, projection))) continue;
     if (!meaningfullyDifferent(correct, candidate.silhouette)) continue;
     fingerprints.add(fingerprint);
     eligible.push({ ...candidate, fingerprint });
@@ -184,6 +192,9 @@ const extendSelection = (
     for (const candidate of eligible) {
       if (selected.includes(candidate)) continue;
       if (selected.some(({ silhouette }) => !meaningfullyDifferent(silhouette, candidate.silhouette))) continue;
+      // No two choices may be congruent under rotation/reflection, even if
+      // their presented coordinates look well separated.
+      if (selected.some(({ silhouette }) => silhouetteEquivalent(silhouette, candidate.silhouette))) continue;
       const score = selected.length === 0
         ? contourDistance(correct, candidate.silhouette)
         : Math.min(

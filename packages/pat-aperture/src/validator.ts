@@ -9,7 +9,11 @@ import {
   parseSvgDisplayScale,
   parseSvgViewBox,
 } from "./render.js";
-import { solveExactAperture } from "./solver.js";
+import {
+  apertureCanContain,
+  silhouetteEquivalent,
+  type ApertureSolution,
+} from "./solver.js";
 import {
   MIN_PICTORIAL_DECISIVE_VISIBILITY,
   type ApertureQuestion,
@@ -157,10 +161,54 @@ const pictorialSpinIsRecorded = (question: ApertureQuestion): boolean => {
     && decisive <= 1;
 };
 
+/** No two choices may be congruent under rotation/reflection (Spec §16.5). */
+const noEquivalentChoicePair = (question: ApertureQuestion): boolean => {
+  for (let first = 0; first < question.choices.length; first += 1) {
+    for (let second = first + 1; second < question.choices.length; second += 1) {
+      const a = question.choices[first]?.silhouette;
+      const b = question.choices[second]?.silhouette;
+      if (a === undefined || b === undefined || silhouetteEquivalent(a, b)) return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * Indices of choices that could defensibly be picked over the stored correct
+ * silhouette: congruent to it under rotation/reflection, or able to contain
+ * it (a larger opening the object could pass through). The correct choice
+ * itself is always in this set. This is the strongest statement the
+ * synchronous validator can make without recomputing the object; the
+ * independent solver (which needs the geometry kernel) additionally checks
+ * every choice against all six principal projections and detects
+ * zero-solution questions.
+ */
+const passableChoiceIndices = (question: ApertureQuestion): readonly number[] => {
+  const target = question.choices[question.correctChoiceIndex]?.silhouette;
+  if (target === undefined) return [];
+  return question.choices.flatMap((choice, index) =>
+    silhouetteEquivalent(choice.silhouette, target)
+      || apertureCanContain(choice.silhouette, target)
+      ? [index]
+      : []);
+};
+
+/**
+ * Validates an Aperture question. When `solution` (from the independent
+ * solver, see solver.ts) is supplied, the solver's exact-match set must be
+ * exactly the stored correct index and no other choice may contain a
+ * principal projection; this is the path the generator always takes. Without
+ * a solution (e.g. re-validating a persisted question synchronously) the
+ * equivalence/containment checks run against the stored correct silhouette,
+ * which still rejects rotated/mirrored duplicates and larger containing
+ * openings but cannot detect a zero-solution question.
+ */
 export const validateApertureQuestion = (
   question: ApertureQuestion,
+  solution?: ApertureSolution,
 ): ApertureValidationResult => {
-  const matchingChoiceIndices = solveExactAperture(question);
+  const passable = passableChoiceIndices(question);
+  const matchingChoiceIndices = solution?.exactMatchIndices ?? passable;
   const recomputedFingerprints = question.choices.map((choice) =>
     silhouetteFingerprint(choice.silhouette));
   const uniqueFingerprints = new Set(recomputedFingerprints);
@@ -184,8 +232,28 @@ export const validateApertureQuestion = (
     )),
     check("unique-choices", uniqueFingerprints.size === question.choices.length),
     check("pairwise-choice-separation", choicesAreSeparated(question)),
+    check("no-equivalent-choices", noEquivalentChoicePair(question)),
+    // A distractor congruent to, or able to contain, the correct silhouette
+    // is a second defensible answer under rotation/mirror equivalence.
+    check("no-containing-distractor", passable.length === 1
+      && passable[0] === question.correctChoiceIndex, { passableChoiceIndices: passable }),
     check("exactly-one-match", matchingChoiceIndices.length === 1, { matchingChoiceIndices }),
     check("correct-index", matchingChoiceIndices[0] === question.correctChoiceIndex),
+    ...(solution === undefined
+      ? []
+      : [
+        check("solver-exactly-one", solution.exactMatchIndices.length === 1, {
+          exactMatchIndices: solution.exactMatchIndices,
+        }),
+        check("solver-matches-correct",
+          solution.exactMatchIndices[0] === question.correctChoiceIndex),
+        // No second choice may contain any principal projection, even one
+        // that is not congruent to the correct silhouette.
+        check("solver-no-second-containing",
+          solution.containingIndices.length === 1
+            && solution.containingIndices[0] === question.correctChoiceIndex,
+          { containingIndices: solution.containingIndices }),
+      ]),
     check("meaningful-area", area > EPS.area, { area }),
     check("bounded-complexity", vertexCount >= 3 && vertexCount <= 200, { vertexCount }),
     check("exam-complexity", targetComplexity >= minimumComplexity, { targetComplexity, minimumComplexity }),
