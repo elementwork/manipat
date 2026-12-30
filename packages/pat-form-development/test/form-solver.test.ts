@@ -429,18 +429,40 @@ describe("form fold-reconstruction solver", () => {
       .find(({ id }) => id === "correct-index")?.passed).toBe(false);
   });
 
-  it("validator fails closed on marked questions and duplicate renderings", () => {
+  it("validator judges marked questions and duplicate renderings", () => {
+    // Batch 4 replaced the pattern-free fail-closed scope check with a
+    // marking-aware solver: generated marked questions validate, and
+    // rotating one directional marking on the correct choice destroys
+    // the unique answer.
     const question = generateFormDevelopmentQuestion("solver-scope", 2);
+    expect(question.metadata.patternedFaceCount).toBeGreaterThanOrEqual(2);
+    expect(validateFormDevelopmentQuestion(question).passed).toBe(true);
+    const correct = question.choices[question.correctChoiceIndex]!;
+    const directional = correct.presentedFaces!.find(
+      ({ pattern }) => pattern?.anchorVertex !== undefined,
+    )!;
+    const tamperedFaces = correct.presentedFaces!.map((face) =>
+      face.faceId === directional.faceId
+        ? {
+          ...face,
+          pattern: {
+            ...face.pattern!,
+            anchorVertex: (face.pattern!.anchorVertex! + 1) % face.vertexIds.length,
+          },
+        }
+        : face);
     const marked = {
       ...question,
-      choices: question.choices.map((choice, index) => index === 0
-        ? { ...choice, patterns: { "side-0": { kind: "dot" as const, rotationQuarterTurns: 0 as const } } }
-        : choice),
+      choices: question.choices.map((choice, index) =>
+        index === question.correctChoiceIndex
+          ? { ...choice, presentedFaces: tamperedFaces }
+          : choice),
     };
+    expect(solveFormDevelopmentQuestion(marked)).toEqual([]);
     const markedValidation = validateFormDevelopmentQuestion(marked);
     expect(markedValidation.passed).toBe(false);
     expect(markedValidation.checks
-      .find(({ id }) => id === "pattern-free-solver-scope")?.passed).toBe(false);
+      .find(({ id }) => id === "exactly-one-answer")?.passed).toBe(false);
 
     const first = question.choices[0]!;
     const duplicateRendering = {
@@ -464,6 +486,7 @@ describe("form fold-reconstruction solver", () => {
         question.choices.forEach((choice, choiceIndex) => {
           expect(solver.analyze({
             vertices: choice.vertices,
+            presentedFaces: choice.presentedFaces,
             chirality: choice.chirality,
             viewQuarterTurns: choice.viewQuarterTurns,
           }).foldable, `${question.seed} choice ${choiceIndex}`)

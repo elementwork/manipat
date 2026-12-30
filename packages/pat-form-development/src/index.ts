@@ -1,6 +1,7 @@
 export * from "./adjacency.js";
 export * from "./generator.js";
 export * from "./nets.js";
+export * from "./patterns.js";
 export * from "./polyhedra.js";
 export * from "./render.js";
 export * from "./solver.js";

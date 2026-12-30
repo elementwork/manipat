@@ -7,6 +7,7 @@ import {
 import {
   APERTURE_FACETED_TEMPLATES,
 } from "./templates/aperture-faceted-templates.js";
+import { APERTURE_KEYHOLE_TEMPLATES } from "./templates/aperture-keyhole-templates.js";
 import { APERTURE_TEMPLATES } from "./templates/aperture-templates.js";
 import { TFE_ADVANCED_TEMPLATES } from "./templates/tfe-advanced-templates.js";
 import { TFE_TEMPLATES } from "./templates/tfe-templates.js";
@@ -17,6 +18,7 @@ const TEMPLATE_BANKS: readonly (readonly ObjectTemplate[])[] = [
   APERTURE_COMPLEX_TEMPLATES,
   APERTURE_FACETED_TEMPLATES,
   APERTURE_ADVANCED_TEMPLATES,
+  APERTURE_KEYHOLE_TEMPLATES,
   TFE_TEMPLATES,
   TFE_ADVANCED_TEMPLATES,
 ];

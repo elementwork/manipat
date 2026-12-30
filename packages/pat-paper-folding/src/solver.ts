@@ -8,25 +8,35 @@ import type { FoldInstruction, PaperFoldingPrompt } from "./types.js";
  * positions from the prompt, plus the public sheet model (a `gridSize` x
  * `gridSize` sheet of unit cells). It never reads the annotated answer, the
  * pattern fingerprint, the explanation, or any generator-internal state, and
- * it deliberately re-derives the geometry here instead of reusing the
- * generator's forward layer tracking (`fold.ts`), so a bug in the forward
- * model cannot rubber-stamp itself.
+ * it deliberately re-derives the layer-stack geometry here instead of
+ * reusing the generator's forward layer tracking (`fold.ts`), so a bug in
+ * the forward model cannot rubber-stamp itself.
  *
- * Semantics: a punch is a point in the fully folded frame. Walking the fold
- * list backwards, each hole point `p` at stage k has up to two preimages at
- * stage k-1: `p` itself (the layer that stayed put) and its mirror image
- * across fold k's line (the layer that was folded over). A preimage counts
- * only if paper actually occupied that position at stage k-1, which is
- * decided from the fold sequence alone (the footprint of the sheet at each
- * stage). This is what stops a punch in a single-layer region from inventing
- * a mirrored hole in a region the flap never covered.
+ * Why a layer stack, not just hole points: partial folds and peel-back
+ * folds move only some of the layers at a position, so a hole point alone
+ * does not determine its preimages (after a peel-back, the layer that left
+ * a position must not invent a mirrored hole, and the layers that stayed
+ * must not be mirrored either). The solver therefore rebuilds the stack
+ * from the fold instructions alone — one token per source cell, ordered
+ * bottom-to-top at each occupied position — records which folds moved each
+ * token, then reverse-unfolds: every token pierced by a punch carries the
+ * punch point back through the folds that moved it, in reverse order, to
+ * its source position on the unfolded sheet.
  *
- * A punch centered exactly on a fold line is its own mirror image, so it
- * contributes exactly one preimage at that step: at the point level this is
- * the mirror-completion rule (half-circle while folded, one complete hole
- * once unfolded, never a mirrored pair and never a half-hole in the final
- * pattern). Punch placement on fold lines is a later batch; nothing here
- * assumes punches avoid fold lines or sit on cell centers.
+ * Fold semantics re-derived here:
+ * - full: every token on the moving side reflects across the line;
+ * - partial: only tokens on the moving side inside the crease segment
+ *   (`extent`) reflect; the rest of that side stays put;
+ * - peel-back: only the topmost token at each position reflects, and only
+ *   where another token stays underneath.
+ * Moving tokens land on top of their destination stack with their relative
+ * order reversed, as a physical flap does.
+ *
+ * Half-holes: a punch centered exactly on a fold line is its own mirror
+ * image across that line, so the stationary token and the folded-over token
+ * carry it back to the same source point — exactly one complete hole once
+ * unfolded (mirror completion), never a mirrored pair and never a half-hole
+ * in the final pattern.
  */
 
 export interface PaperFoldingSolverPrompt {
@@ -70,89 +80,97 @@ const reflect = (point: Vec2, fold: FoldInstruction): Vec2 => {
   return roundPoint([foot[0] * 2 - point[0], foot[1] * 2 - point[1]]);
 };
 
-const movesUnder = (point: Vec2, fold: FoldInstruction): boolean => {
+/** On the moving side of the crease and inside its segment, if restricted. */
+const inMovingRegion = (point: Vec2, fold: FoldInstruction): boolean => {
   const distance = signedDistance(point, fold);
-  return Math.abs(distance) > TOLERANCE && Math.sign(distance) === fold.movingSide;
+  if (Math.abs(distance) <= TOLERANCE || Math.sign(distance) !== fold.movingSide) {
+    return false;
+  }
+  if (fold.extent === undefined) return true;
+  const projection = (point[0] - fold.line.point[0]) * fold.line.unitDirection[0]
+    + (point[1] - fold.line.point[1]) * fold.line.unitDirection[1];
+  return projection >= fold.extent.min - TOLERANCE
+    && projection <= fold.extent.max + TOLERANCE;
 };
 
+interface Token {
+  /** Current cell center. */
+  position: Vec2;
+  /** Per fold, whether that fold moved this token. */
+  readonly movedBy: boolean[];
+}
+
 /**
- * Footprint of the sheet at every stage, as the set of occupied unit-cell
- * centers: index 0 is the unfolded sheet, index k is after fold k. Derived
- * from the fold sequence alone.
+ * Rebuild the layer stack from the fold sequence alone. Tokens start one
+ * per source cell; the returned array order is bottom-to-top wherever
+ * tokens share a position.
  */
-const stageFootprints = (
+const buildStack = (
   folds: readonly FoldInstruction[],
   gridSize: number,
-): readonly (readonly Vec2[])[] => {
-  const initial: Vec2[] = Array.from({ length: gridSize * gridSize }, (_, index) => [
-    index % gridSize + 0.5,
-    Math.floor(index / gridSize) + 0.5,
-  ]);
-  const footprints: Vec2[][] = [initial];
+): readonly Token[] => {
+  let tokens: Token[] = Array.from({ length: gridSize * gridSize }, (_, index) => ({
+    position: [index % gridSize + 0.5, Math.floor(index / gridSize) + 0.5] as Vec2,
+    movedBy: [],
+  }));
   for (const fold of folds) {
-    const previous = footprints[footprints.length - 1]!;
-    const occupied = new Map<string, Vec2>();
-    for (const center of previous) {
-      const next = movesUnder(center, fold) ? reflect(center, fold) : center;
-      occupied.set(pointKey(next), next);
+    const peelBack = (fold.kind ?? "full") === "peel-back";
+    // Topmost token at each position, and whether anything stays under it.
+    const topAt = new Map<string, Token>();
+    const countAt = new Map<string, number>();
+    for (const token of tokens) {
+      const key = pointKey(token.position);
+      topAt.set(key, token);
+      countAt.set(key, (countAt.get(key) ?? 0) + 1);
     }
-    footprints.push([...occupied.values()]);
+    const moving: Token[] = [];
+    const stationary: Token[] = [];
+    for (const token of tokens) {
+      const key = pointKey(token.position);
+      const moves = inMovingRegion(token.position, fold)
+        && (!peelBack || (topAt.get(key) === token && (countAt.get(key) ?? 0) >= 2));
+      token.movedBy.push(moves);
+      if (moves) {
+        token.position = reflect(token.position, fold);
+        moving.push(token);
+      } else {
+        stationary.push(token);
+      }
+    }
+    // The flap lands on top, its layer order reversed.
+    tokens = [...stationary, ...moving.reverse()];
   }
-  return footprints;
+  return tokens;
 };
 
 /**
- * Whether paper covers `point` given a stage footprint. Paper is the union
- * of the unit squares around the occupied centers, so a point on a shared
- * edge (e.g. a punch centered on a fold line between two cells) counts as
- * covered. For cell-center points this coincides with center membership.
- */
-const coveredBy = (point: Vec2, footprint: readonly Vec2[]): boolean =>
-  footprint.some(([x, y]) =>
-    Math.abs(point[0] - x) <= 0.5 + TOLERANCE
-    && Math.abs(point[1] - y) <= 0.5 + TOLERANCE);
-
-/**
- * The unfolded hole positions, derived by reverse-unfolding the punches.
- * Throws if a punch does not land on the folded paper at all.
+ * The unfolded hole positions, derived by reverse-unfolding the punches
+ * through the layer stack. Throws if a punch does not land on the folded
+ * paper at all.
  */
 export const solvePaperFoldingHoles = (
   prompt: PaperFoldingSolverPrompt,
   gridSize = 4,
 ): readonly Vec2[] => {
-  const footprints = stageFootprints(prompt.folds, gridSize);
-  const foldedFootprint = footprints[footprints.length - 1]!;
+  const tokens = buildStack(prompt.folds, gridSize);
+  const holes = new Map<string, Vec2>();
   for (const punch of prompt.punches) {
-    if (!coveredBy(punch, foldedFootprint)) {
+    // A punch pierces every token whose unit tile contains its center: the
+    // stack at a cell center for an interior punch, or the stacks of the
+    // tiles touching a fold line / folded edge for a half-hole punch.
+    const pierced = tokens.filter(({ position }) =>
+      Math.abs(punch[0] - position[0]) <= 0.5 + TOLERANCE
+      && Math.abs(punch[1] - position[1]) <= 0.5 + TOLERANCE);
+    if (pierced.length === 0) {
       throw new RangeError("Punch does not intersect folded paper");
     }
-  }
-
-  let holes = new Map<string, Vec2>(
-    prompt.punches.map((punch) => [pointKey(punch), roundPoint(punch)]),
-  );
-  for (let stage = prompt.folds.length; stage >= 1; stage -= 1) {
-    const fold = prompt.folds[stage - 1]!;
-    const footprintBefore = footprints[stage - 1]!;
-    const unfolded = new Map<string, Vec2>();
-    for (const point of holes.values()) {
-      // Stationary-layer preimage: the point itself, unless it sat on the
-      // moving side (paper there would have been carried away by the fold).
-      if (!movesUnder(point, fold) && coveredBy(point, footprintBefore)) {
-        unfolded.set(pointKey(point), point);
+    for (const token of pierced) {
+      let point: Vec2 = roundPoint(punch);
+      for (let index = prompt.folds.length - 1; index >= 0; index -= 1) {
+        if (token.movedBy[index] === true) point = reflect(point, prompt.folds[index]!);
       }
-      // Folded-over-layer preimage: the mirror image, which must have sat
-      // on the moving side and on paper that existed before the fold. On the
-      // fold line the mirror image is the point itself, so the map keeps a
-      // single hole (mirror completion, not a pair).
-      const mirrored = reflect(point, fold);
-      if (movesUnder(mirrored, fold) || Math.abs(signedDistance(point, fold)) <= TOLERANCE) {
-        if (coveredBy(mirrored, footprintBefore)) {
-          unfolded.set(pointKey(mirrored), mirrored);
-        }
-      }
+      holes.set(pointKey(point), point);
     }
-    holes = unfolded;
   }
   return [...holes.values()].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
 };

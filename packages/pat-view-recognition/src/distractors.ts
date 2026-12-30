@@ -21,6 +21,25 @@ export interface TfeDistractorContext {
   readonly missingView: TfeViewName;
 }
 
+/**
+ * Admission accounting for one distractor generation: how many candidates
+ * were examined, how many the solver proved inconsistent (admitted pool),
+ * and how many were rejected because the solver could not refute them
+ * (they might be a second defensible answer, e.g. a solid/dashed flip of
+ * a curved drawing). Recorded in question metadata so the admission
+ * rejection rate is measurable per question and in aggregate.
+ */
+export interface TfeDistractorAdmissionStats {
+  readonly candidatesExamined: number;
+  readonly candidatesAdmitted: number;
+  readonly candidatesRejectedConsistent: number;
+}
+
+export interface TfeDistractorResult {
+  readonly distractors: readonly TfeDistractor[];
+  readonly admission: TfeDistractorAdmissionStats;
+}
+
 const midpoint = ({ a, b }: Segment2): Vec2 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 
 const envelopeTouchCount = (segment: Segment2, view: OrthographicView): number => {
@@ -72,19 +91,22 @@ const mapSegment = (
  *
  * Admission matters because some candidates are not actually wrong: a
  * mirror of a sufficiently symmetric view, or a dashed/solid flip in a
- * drawing with diagonal edges (where the solver's exact orthogonal-solid
- * check does not apply), can be consistent with the given views as far as
- * the solver can prove. Emitting such a candidate would risk a second
+ * drawing with diagonal or curved edges (wedge slope, cylinder circle,
+ * rounded-edge arc — where the solver's exact orthogonal-solid check
+ * does not apply and correspondence ignores line status), can be
+ * consistent with the given views as far as the solver can prove. Such
+ * candidates are rejected by admission, never emitted; the emitted
+ * distractors are exactly the ones carrying a named inconsistency. Emitting such a candidate would risk a second
  * defensible answer, so candidates are tried in preference order and only
  * solver-refuted ones are selected, keeping at least two mutation kinds.
  * If the pool cannot supply three refuted distractors with variety, this
  * throws and the seed is rejected by the generator, rather than emitting
  * a question whose uniqueness is unproven.
  */
-export const generateTfeDistractors = (
+export const generateTfeDistractorsWithStats = (
   correct: OrthographicView,
   context: TfeDistractorContext,
-): readonly TfeDistractor[] => {
+): TfeDistractorResult => {
   const visible = [...correct.visible];
   const hidden = [...correct.hidden];
   if (visible.length === 0) throw new Error("TFE view has no visible line to mutate");
@@ -192,6 +214,7 @@ export const generateTfeDistractors = (
 
   const admitted: TfeDistractor[] = [];
   let examined = 0;
+  let refuted = 0;
   for (const candidate of candidates) {
     if (admitted.length >= 3
       && new Set(admitted.map(({ mutation }) => mutation)).size >= 2) {
@@ -203,6 +226,7 @@ export const generateTfeDistractors = (
       view: candidate.view,
     });
     if (analysis.consistent) continue;
+    refuted += 1;
     if (admitted.length < 3) {
       admitted.push(candidate);
     } else if (!admitted.some(({ mutation }) => mutation === candidate.mutation)) {
@@ -218,5 +242,18 @@ export const generateTfeDistractors = (
       + `(examined ${examined} candidates, admitted ${admitted.length})`,
     );
   }
-  return admitted;
+  return {
+    distractors: admitted,
+    admission: {
+      candidatesExamined: examined,
+      candidatesAdmitted: refuted,
+      candidatesRejectedConsistent: examined - refuted,
+    },
+  };
 };
+
+export const generateTfeDistractors = (
+  correct: OrthographicView,
+  context: TfeDistractorContext,
+): readonly TfeDistractor[] =>
+  generateTfeDistractorsWithStats(correct, context).distractors;

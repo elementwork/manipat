@@ -39,8 +39,12 @@ import { getObjectTemplate } from "@manipat/object-generator";
  *
  * Scope boundary: insertion axes are the six principal directions (Research
  * §5.1 "3 + 3" rule). A distractor that could contain a projection along a
- * non-principal axis is outside this check; the generator only ever targets
- * principal projections and its distractors are mutations of them.
+ * non-principal axis is outside this check. Since batch 4 the generator
+ * also offers true non-principal-axis silhouettes as distractors
+ * (Research §5.3 item 3); those are admitted only after proving, with the
+ * equivalence/containment geometry below, that they neither match nor
+ * contain any principal projection, so this solver still sees exactly one
+ * exact and one containing choice in a valid question.
  */
 
 /**

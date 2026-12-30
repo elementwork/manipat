@@ -6,7 +6,14 @@ export interface CubeCountingFigure {
   readonly cubes: readonly CubeCoordinate[];
   readonly svg: string;
   readonly fingerprint: string;
-  readonly paintingConvention: "exposed-except-resting-bottom";
+  /**
+   * Research §9.3: every exposed face is painted except the bottom face
+   * of any cube, which is never painted — grounded, stacked, or the
+   * exposed underside of a floating cube alike.
+   */
+  readonly paintingConvention: "exposed-except-bottom";
+  /** Cubes with nothing beneath them, held by a side face (Research §9.2). */
+  readonly floatingCount: number;
 }
 
 export interface CubeCountingPrompt {

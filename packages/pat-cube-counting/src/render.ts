@@ -102,6 +102,33 @@ export const voxelFaceCellKeys = (
   ];
 };
 
+type GridPoint = readonly [number, number];
+
+/** The two triangular cells of a face, as grid-point triples. */
+const faceCellTriangles = (
+  cube: CubeCoordinate,
+  kind: VoxelFaceKind,
+): readonly [readonly [GridPoint, GridPoint, GridPoint], readonly [GridPoint, GridPoint, GridPoint]] => {
+  const a = cube.x - cube.y;
+  const b = cube.x + cube.y - 2 * cube.z;
+  if (kind === "top") {
+    return [
+      [[a, b - 2], [a + 1, b - 1], [a, b]],
+      [[a, b - 2], [a, b], [a - 1, b - 1]],
+    ];
+  }
+  if (kind === "x-max") {
+    return [
+      [[a + 1, b + 1], [a, b + 2], [a, b]],
+      [[a + 1, b + 1], [a, b], [a + 1, b - 1]],
+    ];
+  }
+  return [
+    [[a - 1, b + 1], [a, b + 2], [a, b]],
+    [[a - 1, b + 1], [a, b], [a - 1, b - 1]],
+  ];
+};
+
 /** All exposed camera-facing faces, far-to-near painter order. */
 export const exposedVoxelFaces = (structure: VoxelStructure): readonly VoxelFace[] =>
   structure.coordinates().flatMap((cube) =>
@@ -149,6 +176,69 @@ export const voxelSilhouetteCellKeys = (structure: VoxelStructure): ReadonlySet<
     for (const cellKey of voxelFaceCellKeys(face.cube, face.kind)) cells.add(cellKey);
   }
   return cells;
+};
+
+/**
+ * Exact signature of the rendered picture: the silhouette cells plus
+ * the set of visible stroke segments, in integer grid coordinates.
+ *
+ * A segment is visible exactly when it is a rhombus edge of the topmost
+ * (last-painted) face covering one of the cells it bounds: buried
+ * faces are painted over by the top face's fill, and the rhombus
+ * diagonal inside a face carries no stroke. Two structures with the
+ * same signature render as the same line art (same outline, same
+ * internal lines), which is the precise "same picture" criterion for
+ * ablation. It is strictly finer than the silhouette alone: a floating
+ * cube filling a screen-space notch in front of a tower leaves the
+ * silhouette unchanged but adds visible internal lines, so it is
+ * distinguishable in the picture and must not be treated as hidden.
+ */
+export const voxelPictureSignature = (structure: VoxelStructure): string => {
+  // Numeric encodings (grid coordinates are small integers): a point
+  // (a, b) becomes one integer, a triangle/segment a packed integer.
+  // This runs inside ablation candidate checks, so it avoids building
+  // string keys per face.
+  const pointId = ([u, v]: GridPoint): number => (u + 512) * 1024 + (v + 512);
+  const triangleId = (triangle: readonly [GridPoint, GridPoint, GridPoint]): number => {
+    const ids = triangle.map(pointId).sort((p, q) => p - q);
+    return ((ids[0] as number) * 1048576 + (ids[1] as number)) * 1048576 + (ids[2] as number);
+  };
+  // Last face in painter order covering a cell is the one seen there.
+  const topFaceByCell = new Map<number, VoxelFace>();
+  for (const face of exposedVoxelFaces(structure)) {
+    for (const triangle of faceCellTriangles(face.cube, face.kind)) {
+      topFaceByCell.set(triangleId(triangle), face);
+    }
+  }
+  const segments = new Set<number>();
+  for (const [cell, face] of topFaceByCell) {
+    const triangles = faceCellTriangles(face.cube, face.kind);
+    for (const triangle of triangles) {
+      if (triangleId(triangle) !== cell) continue;
+      // Triangle edges: two are rhombus edges (stroked), one is the
+      // rhombus diagonal shared with the face's other cell (not
+      // stroked). The diagonal is the edge whose endpoints both appear
+      // in the other triangle.
+      const other = triangles.find((candidate) => triangleId(candidate) !== cell);
+      const trianglePointIds = triangle.map(pointId);
+      const diagonalPoints = new Set(
+        (other ?? []).map(pointId).filter((id) => trianglePointIds.includes(id)),
+      );
+      const edges: readonly (readonly [number, number])[] = [
+        [trianglePointIds[0] as number, trianglePointIds[1] as number],
+        [trianglePointIds[1] as number, trianglePointIds[2] as number],
+        [trianglePointIds[2] as number, trianglePointIds[0] as number],
+      ];
+      for (const [p, q] of edges) {
+        if (diagonalPoints.has(p) && diagonalPoints.has(q)) continue;
+        segments.add(Math.min(p, q) * 1048576 + Math.max(p, q));
+      }
+    }
+  }
+  return [
+    [...topFaceByCell.keys()].sort((p, q) => p - q).join(";"),
+    [...segments].sort((p, q) => p - q).join(";"),
+  ].join("#");
 };
 
 /**

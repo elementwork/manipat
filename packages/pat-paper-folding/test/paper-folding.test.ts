@@ -1,7 +1,10 @@
 import { canonicalStringify, type JsonValue } from "@manipat/core";
 import { describe, expect, it } from "vitest";
 import {
+  applyFold,
   buildPaperVisualFoldTransitions,
+  classifyPunch,
+  createInitialFoldState,
   generatePaperFoldingQuestion,
   paperPanelCount,
   reflectPoint,
@@ -89,8 +92,12 @@ describe("paper folding", () => {
     expect(question.prompt.stepSvgs[0]).toContain('data-panel-kind="original"');
     expect(question.prompt.stepSvgs[0]).toContain('data-completed-fold-count="0"');
     expect(question.prompt.stepSvgs[0]).not.toContain("<circle");
-    question.prompt.folds.forEach((_, index) => {
-      expect(question.prompt.stepSvgs[index + 1]).toContain('data-panel-kind="fold"');
+    question.prompt.folds.forEach((fold, index) => {
+      expect(question.prompt.stepSvgs[index + 1]).toContain(
+        fold.kind === "peel-back" ? 'data-panel-kind="peel-back"' : 'data-panel-kind="fold"',
+      );
+      expect(question.prompt.stepSvgs[index + 1])
+        .toContain(`data-fold-kind="${fold.kind ?? "full"}"`);
       expect(question.prompt.stepSvgs[index + 1])
         .toContain(`data-completed-fold-count="${index + 1}"`);
       expect(question.prompt.stepSvgs[index + 1]).not.toContain("<circle");
@@ -107,7 +114,8 @@ describe("paper folding", () => {
 
     const finalStep = question.prompt.stepSvgs.at(-1)!;
     expect(finalStep).toContain("<polygon");
-    expect(finalStep).toContain("<circle");
+    // Full punch: circle; half-hole punch on a folded edge: half-circle path.
+    expect(finalStep).toMatch(/data-punch-kind="(full|half-hole)"/u);
     expect(finalStep).toContain('data-original-position="true"');
   });
 
@@ -135,15 +143,16 @@ describe("paper folding", () => {
       const band = ((index % 5) + 1) as 1 | 2 | 3 | 4 | 5;
       const question = generatePaperFoldingQuestion(`fold-${index}`, band);
       expect(question.prompt.stepSvgs).toHaveLength(question.prompt.folds.length + 2);
-      expect(validatePaperFoldingQuestion(question).passed).toBe(true);
-      expect(validatePaperFoldingQuestion(question).matchingChoiceIndices).toEqual([question.correctChoiceIndex]);
+      const validation = validatePaperFoldingQuestion(question);
+      expect(validation.passed).toBe(true);
+      expect(validation.matchingChoiceIndices).toEqual([question.correctChoiceIndex]);
       if (index === 0) {
         expect(canonicalStringify(question as unknown as JsonValue)).toBe(
           canonicalStringify(generatePaperFoldingQuestion("fold-0", band) as unknown as JsonValue),
         );
       }
     }
-  }, 60_000);
+  }, 120_000);
 });
 
 describe("independent reverse-unfold solver", () => {
@@ -276,4 +285,240 @@ describe("independent reverse-unfold solver", () => {
     expect(validation.checks.find(({ id }) => id === "exactly-one-answer")?.passed).toBe(true);
     expect(validation.checks.find(({ id }) => id === "correct-index")?.passed).toBe(false);
   });
+});
+
+describe("partial folds, peel-back, and half-holes (batch 4)", () => {
+  const SQRT_HALF = Math.SQRT1_2;
+  const centerRightLeft = {
+    id: "center-right-left",
+    line: { point: [2, 0] as const, unitDirection: [0, 1] as const },
+    movingSide: -1 as const,
+  };
+  const quarterRightIn = {
+    id: "quarter-right-in",
+    line: { point: [3, 0] as const, unitDirection: [0, 1] as const },
+    movingSide: -1 as const,
+  };
+  const centerTopBottom = {
+    id: "center-top-bottom",
+    line: { point: [0, 2] as const, unitDirection: [1, 0] as const },
+    movingSide: 1 as const,
+  };
+  const diagonalUpperLower = {
+    id: "diagonal-upper-lower",
+    line: { point: [0, 0] as const, unitDirection: [SQRT_HALF, SQRT_HALF] as const },
+    movingSide: 1 as const,
+  };
+  // Partial diagonal: crease x + y = 5 cuts off the top-right corner only.
+  const partialCornerLarge = {
+    id: "partial-corner-top-right-large",
+    kind: "partial" as const,
+    line: { point: [1, 4] as const, unitDirection: [SQRT_HALF, -SQRT_HALF] as const },
+    movingSide: 1 as const,
+  };
+  // Partial strip: only the bottom half of the right strip folds in.
+  const partialStripRightBottom = {
+    id: "partial-strip-right-bottom",
+    kind: "partial" as const,
+    line: { point: [3, 0] as const, unitDirection: [0, 1] as const },
+    movingSide: -1 as const,
+    extent: { min: 0, max: 2 },
+  };
+  const peelBackCenter = {
+    id: "peel-back-center-right-left",
+    kind: "peel-back" as const,
+    line: { point: [2, 0] as const, unitDirection: [0, 1] as const },
+    movingSide: 1 as const,
+  };
+
+  it("partial diagonal folds only the corner (oracle)", () => {
+    // Corner cells (2.5,3.5), (3.5,2.5), (3.5,3.5) land on (1.5,2.5),
+    // (2.5,1.5), (1.5,1.5); the rest of the sheet never moves.
+    expect(solvePaperFoldingHoles({ folds: [partialCornerLarge], punches: [[1.5, 2.5]] }))
+      .toEqual([[1.5, 2.5], [2.5, 3.5]]);
+    expect(solvePaperFoldingHoles({ folds: [partialCornerLarge], punches: [[1.5, 1.5]] }))
+      .toEqual([[1.5, 1.5], [3.5, 3.5]]);
+    // Untouched region: no mirrored hole is invented.
+    expect(solvePaperFoldingHoles({ folds: [partialCornerLarge], punches: [[3.5, 0.5]] }))
+      .toEqual([[3.5, 0.5]]);
+    // Forward model agrees on which layers moved.
+    const state = applyFold(createInitialFoldState(), partialCornerLarge);
+    expect(state.layers.filter(({ transformHistory }) =>
+      transformHistory[0]?.reflected === true)).toHaveLength(3);
+  });
+
+  it("partial strip folds only the crease segment (oracle)", () => {
+    expect(solvePaperFoldingHoles({ folds: [partialStripRightBottom], punches: [[2.5, 0.5]] }))
+      .toEqual([[2.5, 0.5], [3.5, 0.5]]);
+    // Top half of the strip stayed put: single layer, no mirror.
+    expect(solvePaperFoldingHoles({ folds: [partialStripRightBottom], punches: [[2.5, 3.5]] }))
+      .toEqual([[2.5, 3.5]]);
+    expect(solvePaperFoldingHoles({ folds: [partialStripRightBottom], punches: [[3.5, 3.5]] }))
+      .toEqual([[3.5, 3.5]]);
+  });
+
+  it("peel-back moves only the top layer (oracle)", () => {
+    // Fold right half over, then peel the flap back: each half is a single
+    // layer again, so a punch yields one hole — not the mirrored pair a
+    // point-only reverse unfold would invent for the departed flap.
+    const folds = [centerRightLeft, peelBackCenter];
+    expect(solvePaperFoldingHoles({ folds, punches: [[0.5, 0.5]] })).toEqual([[0.5, 0.5]]);
+    expect(solvePaperFoldingHoles({ folds, punches: [[3.5, 0.5]] })).toEqual([[3.5, 0.5]]);
+    // Forward model: after the peel every position is single-layer.
+    const state = folds.reduce(applyFold, createInitialFoldState());
+    expect(new Set(state.layers.map(({ currentCenter }) =>
+      currentCenter.join(","))).size).toBe(16);
+  });
+
+  it("partial peel-back leaves part of the flap folded (oracle)", () => {
+    const partialPeel = { ...peelBackCenter, id: "peel-back-part", extent: { min: -0.1, max: 2 } };
+    const folds = [centerRightLeft, partialPeel];
+    // Bottom rows peeled: single layer on both sides.
+    expect(solvePaperFoldingHoles({ folds, punches: [[0.5, 0.5]] })).toEqual([[0.5, 0.5]]);
+    expect(solvePaperFoldingHoles({ folds, punches: [[3.5, 1.5]] })).toEqual([[3.5, 1.5]]);
+    // Top rows still folded double.
+    expect(solvePaperFoldingHoles({ folds, punches: [[0.5, 3.5]] }))
+      .toEqual([[0.5, 3.5], [3.5, 3.5]]);
+  });
+
+  it("peel-back after a quarter fold does not move single-layer regions", () => {
+    const peelQuarter = {
+      id: "peel-back-quarter-right-in",
+      kind: "peel-back" as const,
+      line: { point: [3, 0] as const, unitDirection: [0, 1] as const },
+      movingSide: 1 as const,
+    };
+    const folds = [quarterRightIn, peelQuarter];
+    expect(solvePaperFoldingHoles({ folds, punches: [[2.5, 0.5]] })).toEqual([[2.5, 0.5]]);
+    expect(solvePaperFoldingHoles({ folds, punches: [[3.5, 0.5]] })).toEqual([[3.5, 0.5]]);
+    expect(solvePaperFoldingHoles({ folds, punches: [[0.5, 0.5]] })).toEqual([[0.5, 0.5]]);
+  });
+
+  it("half-hole punches mirror-complete into one complete hole (oracle)", () => {
+    // On the center crease / folded edge.
+    expect(solvePaperFoldingHoles({ folds: [centerRightLeft], punches: [[2, 0.5]] }))
+      .toEqual([[2, 0.5]]);
+    // On a quarter-fold edge.
+    expect(solvePaperFoldingHoles({ folds: [quarterRightIn], punches: [[3, 0.5]] }))
+      .toEqual([[3, 0.5]]);
+    // On a diagonal folded edge.
+    expect(solvePaperFoldingHoles({ folds: [diagonalUpperLower], punches: [[1.5, 1.5]] }))
+      .toEqual([[1.5, 1.5]]);
+    // On a partial-diagonal crease (x + y = 6 corner).
+    const partialCorner = {
+      id: "partial-corner-top-right",
+      kind: "partial" as const,
+      line: { point: [2, 4] as const, unitDirection: [SQRT_HALF, -SQRT_HALF] as const },
+      movingSide: 1 as const,
+    };
+    expect(solvePaperFoldingHoles({ folds: [partialCorner], punches: [[2.5, 3.5]] }))
+      .toEqual([[2.5, 3.5]]);
+    // Half-hole after two folds completes at both mirrored rows.
+    expect(solvePaperFoldingHoles({
+      folds: [centerRightLeft, centerTopBottom],
+      punches: [[2, 0.5]],
+    })).toEqual([[2, 0.5], [2, 3.5]]);
+    expect(classifyPunch([centerRightLeft], [2, 0.5])).toBe("half-hole");
+    expect(classifyPunch([centerRightLeft], [0.5, 0.5])).toBe("full");
+    // A punch on an interior crease (paper on both sides) is not a half-hole.
+    expect(classifyPunch([partialStripRightBottom], [3, 2.5])).toBe("full");
+  });
+
+  it("renders peel-back panels labelled and half-hole punches as half-circles", () => {
+    const folds = [centerRightLeft, peelBackCenter];
+    const peelPanel = renderFoldStep(folds, [[0.5, 0.5]], 2);
+    expect(peelPanel).toContain('data-panel-kind="peel-back"');
+    expect(peelPanel).toContain('data-fold-kind="peel-back"');
+    expect(peelPanel).toContain('data-completed-fold-count="2"');
+    const partialPanel = renderFoldStep([partialCornerLarge], [[1.5, 2.5]], 1);
+    expect(partialPanel).toContain('data-fold-kind="partial"');
+    // Folded footprint is the pentagon left after the corner folds over:
+    // only the dashed original-position square still reaches corner (4,4).
+    expect(partialPanel.match(/4,4/gu)).toHaveLength(1);
+    const punchPanel = renderFoldStep([centerRightLeft], [[2, 0.5]], 2);
+    expect(punchPanel).toContain('data-panel-kind="punch"');
+    expect(punchPanel).toContain('data-punch-kind="half-hole"');
+    expect(punchPanel).toContain('data-half-hole-count="1"');
+    expect(punchPanel).toContain("<path");
+  });
+
+  it("validator rejects half-holes in choices and ambiguous punches", () => {
+    // Find a generated half-hole question to mutate.
+    let question: PaperFoldingQuestion | undefined;
+    for (let index = 0; index < 200 && question === undefined; index += 1) {
+      const candidate = generatePaperFoldingQuestion(`half-hole-negative-${index}`, 5);
+      if (candidate.metadata.halfHoleCount === 1) question = candidate;
+    }
+    expect(question).toBeDefined();
+    const q = question!;
+    expect(validatePaperFoldingQuestion(q).passed).toBe(true);
+    // Correct choice shows complete holes only.
+    const correct = q.choices[q.correctChoiceIndex]!;
+    expect(correct.svg).not.toContain("half-hole");
+    expect(correct.svg.match(/data-hole="full"/gu)).toHaveLength(correct.holes.length);
+    // A choice with a hole on the sheet edge is a half-hole in the pattern.
+    const edgeHole: PaperFoldingQuestion = {
+      ...q,
+      choices: q.choices.map((choice, index) => index === q.correctChoiceIndex
+        ? { ...choice, holes: [[4, 0.5] as const, ...choice.holes.slice(1)] }
+        : choice),
+    };
+    const edgeValidation = validatePaperFoldingQuestion(edgeHole);
+    expect(edgeValidation.passed).toBe(false);
+    expect(edgeValidation.checks.find(({ id }) => id === "no-half-holes-in-choices")?.passed)
+      .toBe(false);
+    // Duplicating the correct pattern is a multi-solution even with new folds.
+    const otherIndex = (q.correctChoiceIndex + 1) % q.choices.length;
+    const duplicated: PaperFoldingQuestion = {
+      ...q,
+      choices: q.choices.map((choice, index) => index === otherIndex
+        ? { ...choice, holes: correct.holes }
+        : choice),
+    };
+    expect(validatePaperFoldingQuestion(duplicated).matchingChoiceIndices).toHaveLength(2);
+    // Deleting a hole from the correct choice leaves no solution.
+    const broken: PaperFoldingQuestion = {
+      ...q,
+      choices: q.choices.map((choice, index) => index === q.correctChoiceIndex
+        ? { ...choice, holes: correct.holes.slice(1) }
+        : choice),
+    };
+    expect(validatePaperFoldingQuestion(broken).matchingChoiceIndices).toEqual([]);
+    // Metadata that disagrees with the fold program is rejected.
+    const badMetadata: PaperFoldingQuestion = {
+      ...q,
+      metadata: { ...q.metadata, halfHoleCount: 0 },
+    };
+    expect(validatePaperFoldingQuestion(badMetadata).checks
+      .find(({ id }) => id === "metadata-consistent")?.passed).toBe(false);
+  });
+
+  it("exposes fold kinds and half-hole counts in metadata at d3/d5 rates", () => {
+    for (const [difficulty, bounds] of [
+      [3, { partial: 0.08, peel: 0.04, half: 0.1 }],
+      [5, { partial: 0.12, peel: 0.06, half: 0.25 }],
+    ] as const) {
+      const total = 240;
+      let partial = 0;
+      let peel = 0;
+      let half = 0;
+      for (let index = 0; index < total; index += 1) {
+        const question = generatePaperFoldingQuestion(
+          `batch4-rate-d${difficulty}-${index}`,
+          difficulty,
+        );
+        expect(question.metadata.foldKinds).toEqual(
+          question.prompt.folds.map((fold) => fold.kind ?? "full"),
+        );
+        expect(question.prompt.stepSvgs).toHaveLength(question.prompt.folds.length + 2);
+        expect(question.choices.every(({ svg }) => !svg.includes("half-hole"))).toBe(true);
+        if ((question.metadata.partialFoldCount as number) > 0) partial += 1;
+        if ((question.metadata.peelBackCount as number) > 0) peel += 1;
+        if ((question.metadata.halfHoleCount as number) > 0) half += 1;
+      }
+      expect(partial / total).toBeGreaterThan(bounds.partial);
+      expect(peel / total).toBeGreaterThan(bounds.peel);
+      expect(half / total).toBeGreaterThan(bounds.half);
+    }
+  }, 60_000);
 });

@@ -1,4 +1,11 @@
-import type { ValidationCheck, Vec2, Vec3 } from "@manipat/core";
+import {
+  canonicalStringify,
+  type JsonValue,
+  type ValidationCheck,
+  type Vec2,
+  type Vec3,
+} from "@manipat/core";
+import { facesArePlanar } from "./patterns.js";
 import { verifyNet } from "./nets.js";
 import {
   FORM_DISPLAY_SCALE,
@@ -37,7 +44,11 @@ const geometrySeparation = (
 
 const usesDimensionalGeometry = (question: FormDevelopmentQuestion): boolean =>
   question.metadata.choiceModel === "dimensional-geometry-v2"
-  || question.metadata.choiceModel === "dimensional-geometry-v3";
+  || question.metadata.choiceModel === "dimensional-geometry-v3"
+  || question.metadata.choiceModel === "patterned-geometry-v4";
+
+const usesPatternedGeometry = (question: FormDevelopmentQuestion): boolean =>
+  question.metadata.choiceModel === "patterned-geometry-v4";
 
 /** Extent of all polygon points serialized in an SVG, in SVG user units. */
 const svgPolygonExtent = (svg: string): { width: number; height: number } | null => {
@@ -121,16 +132,57 @@ export const validateFormDevelopmentQuestion = (
   const matches = solveFormDevelopmentQuestion(question);
   const sourceVertices = question.prompt.polyhedron.vertices;
   const geometricModel = usesDimensionalGeometry(question);
+  const patternedModel = usesPatternedGeometry(question);
   const choiceVertices = question.choices.map(({ vertices }) => vertices ?? sourceVertices);
   const separations = choiceVertices.map((vertices) => geometrySeparation(sourceVertices, vertices));
+  // Presented difference between two choices, ignoring view turn: a
+  // marking/chirality distractor legitimately shares the correct solid's
+  // vertices, so separation is judged on the whole presentation (solid
+  // geometry, chirality, drawn faces and markings), not vertices alone.
+  const presentedKey = (index: number): string => {
+    const choice = question.choices[index]!;
+    return canonicalStringify({
+      chirality: choice.chirality,
+      presentedFaces: choice.presentedFaces ?? null,
+      patterns: choice.patterns,
+    } as unknown as JsonValue);
+  };
+  const meaningfullyDifferent = (first: number, second: number): boolean =>
+    geometrySeparation(choiceVertices[first]!, choiceVertices[second]!) >= 0.04
+    || presentedKey(first) !== presentedKey(second);
   let pairwiseSeparated = true;
   if (geometricModel) {
     for (let first = 0; first < choiceVertices.length; first += 1) {
       for (let second = first + 1; second < choiceVertices.length; second += 1) {
-        if (geometrySeparation(choiceVertices[first]!, choiceVertices[second]!) < 0.04) pairwiseSeparated = false;
+        if (patternedModel) {
+          if (!meaningfullyDifferent(first, second)) pairwiseSeparated = false;
+        } else if (geometrySeparation(choiceVertices[first]!, choiceVertices[second]!) < 0.04) {
+          pairwiseSeparated = false;
+        }
       }
     }
   }
+  const correctIndex = question.correctChoiceIndex;
+  const netPatternedFaceIds = question.prompt.net.faces
+    .filter(({ pattern }) => pattern !== undefined)
+    .map(({ faceId }) => faceId)
+    .sort();
+  const correctChoice = question.choices[correctIndex];
+  const correctPatternedFaceIds = (correctChoice?.presentedFaces ?? [])
+    .filter(({ pattern }) => pattern !== undefined)
+    .map(({ faceId }) => faceId)
+    .sort();
+  const markedFaceIds = [...question.explanation.markedFaces].sort();
+  const patternedFacesConsistent = !patternedModel || (
+    netPatternedFaceIds.length >= 2
+    && JSON.stringify(netPatternedFaceIds) === JSON.stringify(markedFaceIds)
+    && JSON.stringify(netPatternedFaceIds) === JSON.stringify(correctPatternedFaceIds)
+    && question.metadata.patternedFaceCount === netPatternedFaceIds.length
+    && Array.isArray(question.metadata.distractorKinds)
+    && question.metadata.distractorKinds.length === 3
+    && typeof question.metadata.solidFamily === "string"
+    && typeof question.metadata.netLayoutSignature === "string"
+  );
   const checks = [
     check("valid-net", net.valid),
     check("four-choices", question.choices.length === 4),
@@ -139,7 +191,9 @@ export const validateFormDevelopmentQuestion = (
     check("unique-choices", new Set(question.choices.map(({ fingerprint }) => fingerprint)).size === 4),
     check("unique-rendered-choices", new Set(question.choices.map(({ svg }) => renderedChoiceKey(svg))).size === question.choices.length),
     check("meaningful-geometric-separation", !geometricModel || question.choices.every((_, index) =>
-      index === question.correctChoiceIndex || (separations[index] ?? 0) >= 0.055)),
+      index === correctIndex
+      || (separations[index] ?? 0) >= 0.055
+      || (patternedModel && meaningfullyDifferent(index, correctIndex)))),
     check("pairwise-geometric-separation", !geometricModel || pairwiseSeparated),
     // Exactly one choice folds from the net, it is the recorded answer, and
     // every distractor is genuinely non-foldable under the solver (a second
@@ -148,12 +202,17 @@ export const validateFormDevelopmentQuestion = (
     check("correct-index", matches[0] === question.correctChoiceIndex),
     check("distractors-not-foldable", question.choices.every((_, index) =>
       index === question.correctChoiceIndex || !matches.includes(index))),
-    // Solver scope boundary: face markings are not judged yet, so a marked
-    // question cannot be certified unique and fails closed until the
-    // marking-aware solver lands.
-    check("pattern-free-solver-scope",
-      question.prompt.net.faces.every(({ pattern }) => pattern === undefined)
-      && question.choices.every(({ patterns }) => Object.keys(patterns).length === 0)),
+    // Markings are judged by the solver (exactly-one-answer above); this
+    // check keeps the recorded marking metadata honest: net, explanation,
+    // correct choice, and metadata must agree on the marked faces, and
+    // the statistics fields coordinators sample must be present.
+    check("patterned-faces-consistent", patternedFacesConsistent),
+    // No drawn face may be a non-planar twisted quad: deformations are
+    // constrained to planar faces (audit taper defect).
+    check("choice-faces-planar", question.choices.every((choice) =>
+      choice.presentedFaces === undefined
+      || choice.vertices === undefined
+      || facesArePlanar(choice.vertices, choice.presentedFaces))),
     check("renderable", question.prompt.svg.startsWith("<svg") && question.choices.every(({ svg }) => svg.startsWith("<svg"))),
     check("shared-display-scale", hasSharedDisplayScale(question)),
   ];

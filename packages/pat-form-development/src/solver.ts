@@ -1,13 +1,16 @@
 import type { Vec2, Vec3 } from "@manipat/core";
+import type { FacePattern } from "./types.js";
 
 /**
  * Independent fold-reconstruction solver for Form Development.
  *
- * Inputs are presentation geometry only: the flat net (face polygons plus
- * hinge connections) and each choice's presented solid vertices. Face ids
- * are used solely as node identity inside the net; no face label, marking,
- * or stored answer information is read, and the presented solid's face
- * topology is not assumed — it is reconstructed by the search below.
+ * Inputs are presentation geometry only: the flat net (face polygons,
+ * hinge connections, and printed face markings) and each choice's
+ * presented solid vertices plus its drawn faces with their markings.
+ * Face ids are used solely as node identity inside the net; no stored
+ * answer information is read, and the presented solid's face topology is
+ * not assumed from the prompt — it is reconstructed by the search below
+ * and, when drawn faces are supplied, must match them.
  *
  * Fold convention (fixed; locked by the asymmetric oracle tests):
  * - The net is drawn with x to the right and y down the screen. The viewer
@@ -42,7 +45,15 @@ import type { Vec2, Vec3 } from "@manipat/core";
  *    is used, V - E + F = 2, and the signed volume is positive (exterior
  *    side out; an inside-out or mirror assembly has negative volume or
  *    fails condition 1/2);
- * 4. faces sharing no vertex do not pass through each other.
+ * 4. faces sharing no vertex do not pass through each other;
+ * 5. markings match in face-local coordinates: under the assignment, each
+ *    net face's marking must equal the marking drawn on the corresponding
+ *    presented face — same kind and label, and the direction anchor (a
+ *    vertex or edge of the face itself) must land on the same vertex/edge
+ *    of the folded face. A marking rotated to another corner, swapped
+ *    onto a different face (so faces that are opposite in the net appear
+ *    adjacent, or vice versa), or mirrored with the solid therefore
+ *    fails, even when the bare solid geometry folds.
  * Unfolding such a surface along the hinge tree reproduces the net with
  * the printed side facing the viewer, and folding that net into the
  * screen reproduces the choice, so the conditions are also sufficient.
@@ -50,27 +61,27 @@ import type { Vec2, Vec3 } from "@manipat/core";
  * adjacency, opposite-face (antiparallel-normal) pairs, nonadjacent
  * pairs, per-face outward normals, and vertex cycles.
  *
- * Boundary of this decision (no face markings exist yet):
- * - Markings/patterns are not part of the solver input. Two choices that
- *   differ only in marking placement or marking orientation are
- *   indistinguishable here; the validator therefore rejects marked
- *   questions until a marking-aware solver lands.
- * - An achiral solid's mirror image is genuinely foldable from the same
- *   unmarked net (it is the same solid rotated), so it is accepted.
- *   Chirality is decisive exactly when the solid or its face arrangement
- *   is chiral. In particular every right prism — including all solids the
- *   generator currently emits, however asymmetric the profile — is
- *   achiral, because flipping it end-for-end mirrors the profile. A
- *   mirror distractor for such a solid would be a second foldable choice
- *   until face markings exist to break the symmetry.
- * - The presented solid is identified by its vertex set. If some other
- *   embedded solid with the same vertices and congruent faces existed,
- *   vertex data alone could not distinguish it from the drawn solid.
+ * Chirality: an achiral solid's mirror image is genuinely foldable from
+ * the same unmarked net (it is the same solid rotated), so it is
+ * accepted when no markings break the symmetry. With directional
+ * markings the mirror arrangement generally cannot match condition 5, so
+ * a mirror distractor is rejected exactly when the markings make the
+ * arrangement chiral — which the generator verifies per candidate
+ * instead of assuming.
+ *
+ * Boundary: when a choice supplies no drawn faces, it is identified by
+ * its vertex set alone (legacy unmarked choices); a marked net judged
+ * against such a choice is rejected, because the markings cannot be
+ * verified. If some other embedded solid with the same vertices and
+ * congruent faces existed, vertex data alone could not distinguish it
+ * from the drawn solid.
  */
 
 export interface PresentedFormNetFace {
   readonly faceId: string;
   readonly polygon: readonly Vec2[];
+  /** Printed marking; its anchor indexes into the stored polygon order. */
+  readonly pattern?: FacePattern | undefined;
 }
 
 export interface PresentedFormNet {
@@ -81,8 +92,21 @@ export interface PresentedFormNet {
   }[];
 }
 
+/** One drawn face of a choice: ordered vertex cycle plus its marking. */
+export interface PresentedFormChoiceFace {
+  readonly vertexIds: readonly number[];
+  /** Printed marking; its anchor indexes into the stored cycle order. */
+  readonly pattern?: FacePattern | undefined;
+}
+
 export interface PresentedFormChoice {
   readonly vertices?: readonly Vec3[] | undefined;
+  /**
+   * Drawn faces with markings. When supplied, the folding assignment must
+   * reproduce exactly these faces and markings; when omitted, the choice
+   * is judged by vertex geometry alone and a marked net is rejected.
+   */
+  readonly presentedFaces?: readonly PresentedFormChoiceFace[] | undefined;
   readonly chirality: "original" | "mirrored";
   readonly viewQuarterTurns?: 0 | 1 | 2 | 3 | undefined;
 }
@@ -97,7 +121,8 @@ export type FormFoldRejection =
   | "malformed-choice"
   | "vertex-count-mismatch"
   | "no-congruent-face"
-  | "no-closed-gluing";
+  | "no-closed-gluing"
+  | "pattern-mismatch";
 
 export interface FoldedFaceCorrespondence {
   readonly netFaceId: string;
@@ -150,6 +175,13 @@ interface NetFaceModel {
   readonly distances: readonly (readonly number[])[];
   /** Per edge position: hinged neighbour face index, or null if boundary. */
   readonly hingeNeighbour: readonly (number | null)[];
+  readonly pattern: FacePattern | undefined;
+  /**
+   * Maps a normalized polygon position back to the stored polygon index,
+   * so a marking anchor (stored order) can be followed through the
+   * winding normalization into the folding assignment.
+   */
+  readonly storedIndexByPosition: readonly number[];
 }
 
 interface NetModel {
@@ -184,7 +216,14 @@ const buildNetModel = (net: PresentedFormNet): NetModel | null => {
   const tolerance = scale * 1e-6;
 
   const polygons: Vec2[][] = [];
-  for (const { polygon } of net.faces) {
+  const storedIndexMaps: number[][] = [];
+  for (const { polygon, pattern } of net.faces) {
+    if (pattern !== undefined) {
+      if (pattern.anchorVertex !== undefined
+        && (pattern.anchorVertex < 0 || pattern.anchorVertex >= polygon.length)) return null;
+      if (pattern.anchorEdge !== undefined
+        && (pattern.anchorEdge < 0 || pattern.anchorEdge >= polygon.length)) return null;
+    }
     if (polygon.length < 3) return null;
     // Viewer coordinates: u right, v up; printed side faces the viewer.
     const viewer = polygon.map(([x, y]): Vec2 => [x, -y]);
@@ -196,6 +235,9 @@ const buildNetModel = (net: PresentedFormNet): NetModel | null => {
     }
     if (Math.abs(signedArea) <= tolerance * tolerance) return null;
     const ordered = signedArea > 0 ? viewer : [...viewer].reverse();
+    storedIndexMaps.push(signedArea > 0
+      ? viewer.map((_, index) => index)
+      : viewer.map((_, index) => viewer.length - 1 - index));
     for (let index = 0; index < ordered.length; index += 1) {
       if (distance2(ordered[index]!, ordered[(index + 1) % ordered.length]!) <= tolerance) {
         return null;
@@ -311,6 +353,8 @@ const buildNetModel = (net: PresentedFormNet): NetModel | null => {
       polygon,
       distances: polygon.map((point) => polygon.map((other) => distance2(point, other))),
       hingeNeighbour: hingeNeighbour[index]!,
+      pattern: net.faces[index]!.pattern,
+      storedIndexByPosition: storedIndexMaps[index]!,
     })),
     order,
     parent,
@@ -458,6 +502,74 @@ const analyzeWithModel = (model: NetModel, choice: PresentedFormChoice): FormFol
       if (vertexDistances[first]![second]! <= tolerance) return rejected("malformed-choice");
     }
   }
+  // Drawn-face / marking scope: a marked net can only be judged against a
+  // choice that presents its drawn faces and markings, and markings drawn
+  // on the choice but absent from the net are themselves a mismatch.
+  const netPatterned = model.faces.some(({ pattern }) => pattern !== undefined);
+  const presentedFaces = choice.presentedFaces;
+  if (presentedFaces === undefined) {
+    if (netPatterned) return rejected("pattern-mismatch");
+  } else {
+    if (presentedFaces.length !== model.faces.length) {
+      return rejected("malformed-choice");
+    }
+    if (!netPatterned && presentedFaces.some(({ pattern }) => pattern !== undefined)) {
+      return rejected("pattern-mismatch");
+    }
+    for (const face of presentedFaces) {
+      if (face.vertexIds.length < 3
+        || new Set(face.vertexIds).size !== face.vertexIds.length
+        || face.vertexIds.some((id) =>
+          !Number.isInteger(id) || id < 0 || id >= vertices.length)) {
+        return rejected("malformed-choice");
+      }
+      const pattern = face.pattern;
+      if (pattern !== undefined) {
+        if (pattern.anchorVertex !== undefined
+          && (pattern.anchorVertex < 0
+            || pattern.anchorVertex >= face.vertexIds.length)) {
+          return rejected("malformed-choice");
+        }
+        if (pattern.anchorEdge !== undefined
+          && (pattern.anchorEdge < 0
+            || pattern.anchorEdge >= face.vertexIds.length)) {
+          return rejected("malformed-choice");
+        }
+      }
+    }
+  }
+  // Maps every rotation of a drawn face's cycle to that face, so an
+  // assignment cycle can be matched to the drawn face it reproduces.
+  const presentedByCycle = new Map<string, number>();
+  if (presentedFaces !== undefined) {
+    for (let index = 0; index < presentedFaces.length; index += 1) {
+      const cycle = presentedFaces[index]!.vertexIds;
+      // A drawn face's stored cycle direction is not visible in the
+      // drawing and flips under the mirror presentation transform, so
+      // both directions identify the same presented face. Marking
+      // anchors are still compared by vertex identity, which is what
+      // carries orientation and chirality.
+      for (const directed of [cycle, [...cycle].reverse()]) {
+        for (let shift = 0; shift < directed.length; shift += 1) {
+          const key = directed.map((_, position) =>
+            directed[(shift + position) % directed.length]).join(",");
+          const existing = presentedByCycle.get(key);
+          if (existing !== undefined && existing !== index) {
+            return rejected("malformed-choice");
+          }
+          presentedByCycle.set(key, index);
+        }
+      }
+    }
+  }
+  const presentedIndexFor = (cycle: readonly number[]): number | undefined =>
+    presentedFaces === undefined
+      ? undefined
+      : presentedByCycle.get(cycle.join(","));
+  const assignmentPresented: Array<number | null> = model.faces.map(() => null);
+  const usedPresented = new Set<number>();
+  let sawPatternMismatch = false;
+
   const sortedVertexDistances = vertexDistances.map((row) => [...row].sort((a, b) => a - b));
 
   // A presented vertex can only take a net-face position when every distance
@@ -646,6 +758,62 @@ const analyzeWithModel = (model: NetModel, choice: PresentedFormChoice): FormFol
       }
     }
 
+    // Marking identity, orientation, and chirality in face-local
+    // coordinates: the net marking's anchor vertex/edge, followed through
+    // the assignment, must be the drawn marking's anchor vertex/edge.
+    if (presentedFaces !== undefined) {
+      for (let faceIndex = 0; faceIndex < model.faces.length; faceIndex += 1) {
+        const netPattern = model.faces[faceIndex]!.pattern;
+        const presented = presentedFaces[assignmentPresented[faceIndex]!]!;
+        const choicePattern = presented.pattern;
+        if (netPattern === undefined && choicePattern === undefined) continue;
+        if (netPattern === undefined || choicePattern === undefined
+          || netPattern.kind !== choicePattern.kind
+          || netPattern.label !== choicePattern.label) {
+          sawPatternMismatch = true;
+          return null;
+        }
+        const cycle = cycles[faceIndex]!;
+        const storedIndexByPosition = model.faces[faceIndex]!.storedIndexByPosition;
+        const assignedVertexForStored = (storedIndex: number): number => {
+          const position = storedIndexByPosition.indexOf(storedIndex);
+          return cycle[position]!;
+        };
+        if (netPattern.anchorVertex !== undefined
+          || choicePattern.anchorVertex !== undefined) {
+          if (netPattern.anchorVertex === undefined
+            || choicePattern.anchorVertex === undefined
+            || assignedVertexForStored(netPattern.anchorVertex)
+              !== presented.vertexIds[choicePattern.anchorVertex]) {
+            sawPatternMismatch = true;
+            return null;
+          }
+        }
+        if (netPattern.anchorEdge !== undefined
+          || choicePattern.anchorEdge !== undefined) {
+          if (netPattern.anchorEdge === undefined
+            || choicePattern.anchorEdge === undefined) {
+            sawPatternMismatch = true;
+            return null;
+          }
+          const size = cycle.length;
+          const netPair = [
+            assignedVertexForStored(netPattern.anchorEdge),
+            assignedVertexForStored((netPattern.anchorEdge + 1) % size),
+          ].sort((a, b) => a - b).join(",");
+          const presentedSize = presented.vertexIds.length;
+          const choicePair = [
+            presented.vertexIds[choicePattern.anchorEdge]!,
+            presented.vertexIds[(choicePattern.anchorEdge + 1) % presentedSize]!,
+          ].sort((a, b) => a - b).join(",");
+          if (netPair !== choicePair) {
+            sawPatternMismatch = true;
+            return null;
+          }
+        }
+      }
+    }
+
     const adjacent = new Set<string>();
     for (const usages of edgeUsages.values()) {
       const [first, second] = usages;
@@ -701,16 +869,80 @@ const analyzeWithModel = (model: NetModel, choice: PresentedFormChoice): FormFol
     if (orderPosition === 0) rootCandidateCount = candidates.length;
     for (const cycle of candidates) {
       if (!compatibleWithUsages(faceIndex, cycle)) continue;
+      // When drawn faces are supplied, the assignment must reproduce them
+      // exactly: each assigned cycle is one drawn face, used once. This is
+      // what makes a wrong-adjacency drawing (faces glued differently
+      // than the net) un-foldable rather than merely unlabelled.
+      let presentedIndex: number | undefined;
+      if (presentedFaces !== undefined) {
+        presentedIndex = presentedIndexFor(cycle);
+        if (presentedIndex === undefined || usedPresented.has(presentedIndex)) continue;
+        // Early marking prune: kind/label/anchor identity is already
+        // decided by this assignment, so a mismatch cannot be repaired
+        // by assigning the remaining faces. (completeAnalysis re-checks
+        // as a backstop.)
+        const netPattern = model.faces[faceIndex]!.pattern;
+        const presented = presentedFaces[presentedIndex]!;
+        const choicePattern = presented.pattern;
+        let patternOk = true;
+        if (netPattern === undefined || choicePattern === undefined) {
+          patternOk = netPattern === undefined && choicePattern === undefined;
+        } else if (netPattern.kind !== choicePattern.kind
+          || netPattern.label !== choicePattern.label) {
+          patternOk = false;
+        } else {
+          const storedIndexByPosition = model.faces[faceIndex]!.storedIndexByPosition;
+          const assignedVertexForStored = (storedIndex: number): number =>
+            cycle[storedIndexByPosition.indexOf(storedIndex)]!;
+          if (netPattern.anchorVertex !== undefined
+            || choicePattern.anchorVertex !== undefined) {
+            patternOk = netPattern.anchorVertex !== undefined
+              && choicePattern.anchorVertex !== undefined
+              && assignedVertexForStored(netPattern.anchorVertex)
+                === presented.vertexIds[choicePattern.anchorVertex];
+          }
+          if (patternOk && (netPattern.anchorEdge !== undefined
+            || choicePattern.anchorEdge !== undefined)) {
+            if (netPattern.anchorEdge === undefined
+              || choicePattern.anchorEdge === undefined) {
+              patternOk = false;
+            } else {
+              const size = cycle.length;
+              const netPair = [
+                assignedVertexForStored(netPattern.anchorEdge),
+                assignedVertexForStored((netPattern.anchorEdge + 1) % size),
+              ].sort((a, b) => a - b).join(",");
+              const presentedSize = presented.vertexIds.length;
+              const choicePair = [
+                presented.vertexIds[choicePattern.anchorEdge]!,
+                presented.vertexIds[(choicePattern.anchorEdge + 1) % presentedSize]!,
+              ].sort((a, b) => a - b).join(",");
+              patternOk = netPair === choicePair;
+            }
+          }
+        }
+        if (!patternOk) {
+          sawPatternMismatch = true;
+          continue;
+        }
+        assignmentPresented[faceIndex] = presentedIndex;
+        usedPresented.add(presentedIndex);
+      }
       applyAssignment(faceIndex, cycle);
       const result = searchAssignment(orderPosition + 1);
       if (result !== null) return result;
       undoAssignment(faceIndex, cycle);
+      if (presentedIndex !== undefined) {
+        assignmentPresented[faceIndex] = null;
+        usedPresented.delete(presentedIndex);
+      }
     }
     return null;
   };
 
   const result = searchAssignment(0);
   if (result !== null) return result;
+  if (sawPatternMismatch) return rejected("pattern-mismatch");
   return rejected(rootCandidateCount === 0 ? "no-congruent-face" : "no-closed-gluing");
 };
 
@@ -743,6 +975,12 @@ export const solveFormDevelopmentQuestion = (
   return question.choices.flatMap((choice, index) =>
     solver.analyze({
       vertices: choice.vertices,
+      // Only the drawn cycle and marking are presentation; any face
+      // identity a caller attached is deliberately not forwarded.
+      presentedFaces: choice.presentedFaces?.map(({ vertexIds, pattern }) => ({
+        vertexIds,
+        pattern,
+      })),
       chirality: choice.chirality,
       viewQuarterTurns: choice.viewQuarterTurns,
     }).foldable ? [index] : []);
