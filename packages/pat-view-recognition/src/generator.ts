@@ -468,7 +468,7 @@ export class TfeGenerator {
       + (cylinder ? 3 : 0)
       + Math.max(0, 20 - medianPerturbationPct) * 0.4;
     const base: TfeQuestion = {
-      id: `tfe-${fingerprint64(`${recipeFingerprint}:${missingView}`)}`,
+      id: `tfe-${fingerprint64(`${seed}:${difficulty}:${recipeFingerprint}:${missingView}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
       engineVersion: "0.1.0",
       type: "view-recognition",
       seed,

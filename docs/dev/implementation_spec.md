@@ -1798,6 +1798,28 @@ Detect:
 - choices within a question that are effectively identical;
 - different seeds producing identical relevant views.
 
+Implemented (batch 6, 2026-12-30): semantic canonical keys with
+translation/rotation/scale normalization per category (Cube 24-rotation
+voxel canonical form + target; Aperture silhouette under
+translation/scale/rotation/mirror; Form solid+pattern independent of net
+layout and relabelling, chirality preserved; Paper fold/punch/hole sets
+under dihedral transforms; Angle sorted angle multiset; TFE given+missing
+segment sets under translation/scale), plus near-duplicate distances with
+per-category thresholds (`NEAR_DUPLICATE_THRESHOLDS` in
+`packages/question-bank/src/semantic-dedup.ts`). Mirror semantics: Aperture/
+Paper/Angle mirror is exact-equivalent; Cube/Form mirror is near (too
+similar for one paper, not semantically identical). The detector buckets
+by discrete invariants so queries are not O(n^2). Cross-batch dedup:
+`BatchConfig.existingQuestions` (CLI `--existing <path>`, repeatable) seeds
+the detector and the id-uniqueness guard. Question ids embed seed+difficulty
+so the same seed at different bands cannot collide. Batch accounting is
+two-ledger (candidates vs attempts, `generated === accepted +
+rejectedTotal`), group generation is transactional (mid-group failure rolls
+the whole group back), and `validateBatchConfig` rejects invalid configs
+before generation. Readable goldens with hand derivations live in
+`fixtures/readable-golden.json`; the unreferenced, provenance-unknown
+`test/golden/*.svg` files were removed in batch 6.
+
 ---
 
 # 24. Difficulty Model

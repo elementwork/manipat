@@ -1062,7 +1062,7 @@ export const generateFormDevelopmentQuestion = (
       correctViewQuarterTurn: correctPartial.viewQuarterTurns ?? 0,
     };
     const base: FormDevelopmentQuestion = {
-      id: `form-development-${questionFingerprint}`,
+      id: `form-development-${fingerprint64(`${seed}:${difficulty}:${questionFingerprint}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
       engineVersion: "0.1.0",
       type: "form-development",
       seed,

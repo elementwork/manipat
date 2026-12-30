@@ -29,12 +29,30 @@ const mergeResults = (results: readonly BatchResult[]): BatchResult => {
   const acceptedByCategoryDifficulty: Record<string, Record<string, number>> = {};
   const difficultyFallbacksByCategory: Record<string, number> = {};
   const difficultyFallbackTransitions: Record<string, number> = {};
+  const attemptsByCategory: Record<string, number> = {};
+  const failedAttemptsByCategory: Record<string, number> = {};
   let generated = 0;
+  let rejectedTotal = 0;
+  let attempts = 0;
+  let failedAttempts = 0;
+  let duplicateRejected = 0;
+  let exactDuplicateRejected = 0;
+  let nearDuplicateRejected = 0;
+  let validationRejected = 0;
+  let groupRollbackRejected = 0;
   let accepted = 0;
   let answerBalanceRejected = 0;
   let difficultyFallbacks = 0;
   for (const { stats } of results) {
     generated += stats.generated;
+    rejectedTotal += stats.rejectedTotal;
+    attempts += stats.attempts;
+    failedAttempts += stats.failedAttempts;
+    duplicateRejected += stats.duplicateRejected;
+    exactDuplicateRejected += stats.exactDuplicateRejected;
+    nearDuplicateRejected += stats.nearDuplicateRejected;
+    validationRejected += stats.validationRejected;
+    groupRollbackRejected += stats.groupRollbackRejected;
     accepted += stats.accepted;
     answerBalanceRejected += stats.answerBalanceRejected;
     difficultyFallbacks += stats.difficultyFallbacks;
@@ -48,9 +66,21 @@ const mergeResults = (results: readonly BatchResult[]): BatchResult => {
     addNestedCounts(acceptedByCategoryDifficulty, stats.acceptedByCategoryDifficulty);
     addCounts(difficultyFallbacksByCategory, stats.difficultyFallbacksByCategory);
     addCounts(difficultyFallbackTransitions, stats.difficultyFallbackTransitions);
+    addCounts(attemptsByCategory, stats.attemptsByCategory);
+    addCounts(failedAttemptsByCategory, stats.failedAttemptsByCategory);
   }
   const stats: GenerationStats = {
     generated,
+    rejectedTotal,
+    attempts,
+    failedAttempts,
+    attemptsByCategory,
+    failedAttemptsByCategory,
+    duplicateRejected,
+    exactDuplicateRejected,
+    nearDuplicateRejected,
+    validationRejected,
+    groupRollbackRejected,
     accepted,
     rejected,
     acceptedByCategory,

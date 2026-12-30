@@ -661,7 +661,7 @@ export const generateCubeCountingSet = (
       downgradedFrom: null,
     };
     const base: CubeCountingQuestion = {
-      id: `${figure.id}-faces-${target}`,
+      id: `${figure.id}-faces-${target}-${fingerprint64(`${seed}:${difficulty}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
       engineVersion: "0.1.0",
       type: "cube-counting",
       seed,

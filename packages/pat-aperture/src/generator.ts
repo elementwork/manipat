@@ -786,7 +786,7 @@ export class ApertureGenerator {
     const recipeFingerprint = fingerprint64(
       canonicalStringify(generated.recipe as unknown as JsonValue),
     );
-    const questionId = `aperture-${fingerprint64(`${recipeFingerprint}:${orientationDegrees.join(",")}`)}`;
+    const questionId = `aperture-${fingerprint64(`${seed}:${difficulty}:${recipeFingerprint}:${orientationDegrees.join(",")}`)}`; // batch 6: seed+band in id (same seed D4/D5 must not collide)
     const semanticFeatureCount = generated.provenance.length;
     // Base + N features: provenance[0] is the base body. A shaped base
     // (L/T prism with no further operations) still counts as one feature.

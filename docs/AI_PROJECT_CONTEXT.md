@@ -1035,6 +1035,22 @@ Responsibilities:
 - printable exam rendering;
 - printable solutions.
 
+### Batch 6 semantics (2026-12-30)
+
+- Semantic dedup (`semantic-dedup.ts`): canonical keys normalized for
+  translation/rotation/scale (per-category; Aperture mirror = exact,
+  Cube/Form mirror = near), near-duplicate distances with exported
+  thresholds, invariant bucketing (not O(n^2)).
+- Cross-batch: `BatchConfig.existingQuestions` / CLI `--existing <path>`
+  seeds the detector + id guard; question ids embed seed+difficulty.
+- Batch accounting: candidates vs attempts ledgers, group rollback on
+  mid-group failure, `validateBatchConfig` schema validation, stats split
+  exact/near duplicate rejections.
+- Exam cover time/sections derive from the actual set (40s/question);
+  answer-card columns follow each question's choice count.
+- Readable goldens: `fixtures/readable-golden.json` (hand derivations);
+  provenance-unknown `test/golden/*.svg` removed.
+
 ### Grouped Cube Counting warning
 
 Cube generation may produce multiple questions for one shared figure.
