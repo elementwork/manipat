@@ -1,7 +1,7 @@
 import { EPS, type ValidationCheck, type Vec2 } from "@manipat/core";
 import { applyFold, createInitialFoldState, signedDistanceFromFold } from "./fold.js";
 import { paperPanelCount, renderFoldStep } from "./render.js";
-import { solvePaperFoldingQuestion } from "./solver.js";
+import { solvePaperFoldingHoles, solvePaperFoldingQuestion } from "./solver.js";
 import type { PaperFoldingQuestion, PaperFoldingValidationResult } from "./types.js";
 
 const check = (id: string, passed: boolean): ValidationCheck => ({ id, passed, severity: "error" });
@@ -35,7 +35,27 @@ const foldsReduceState = (question: PaperFoldingQuestion): boolean => {
 export const validatePaperFoldingQuestion = (
   question: PaperFoldingQuestion,
 ): PaperFoldingValidationResult => {
-  const matches = solvePaperFoldingQuestion(question);
+  // The solver sees presentation information only (folds, punches, choice
+  // hole sets). The annotated answer is read here, in the validator, solely
+  // to check it against the independently derived solution below.
+  const solverInput = {
+    prompt: { folds: question.prompt.folds, punches: question.prompt.punches },
+    choices: question.choices.map(({ holes }) => ({ holes })),
+  };
+  const { matches, solverDerivable } = ((): {
+    matches: readonly number[];
+    solverDerivable: boolean;
+  } => {
+    try {
+      if (solvePaperFoldingHoles(solverInput.prompt).length === 0) {
+        return { matches: [], solverDerivable: false };
+      }
+      return { matches: solvePaperFoldingQuestion(solverInput), solverDerivable: true };
+    } catch {
+      // e.g. a punch that misses the folded paper: fail, do not throw.
+      return { matches: [], solverDerivable: false };
+    }
+  })();
   const allHoles = question.choices.flatMap(({ holes }) => holes);
   const correct = question.choices[question.correctChoiceIndex]?.holes ?? [];
   const wrongDistances = question.choices.flatMap(({ holes }, index) =>
@@ -57,6 +77,7 @@ export const validatePaperFoldingQuestion = (
     check("unique-choices", new Set(question.choices.map(({ fingerprint }) => fingerprint)).size === 5),
     check("choice-diversity", wrongDistances.every((distance) => distance >= 1)
       && wrongDistances.filter((distance) => distance >= 2).length >= 2),
+    check("solver-derivable", solverDerivable),
     check("exactly-one-answer", matches.length === 1),
     check("correct-index", matches[0] === question.correctChoiceIndex),
     check("grid-holes", allHoles.every(onGrid)),

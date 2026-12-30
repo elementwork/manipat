@@ -42,6 +42,7 @@ import {
   type ApertureExplanation,
   type ApertureQuestion,
 } from "./types.js";
+import { solveApertureWithKernel } from "./solver.js";
 import { validateApertureQuestion } from "./validator.js";
 
 const clamp = (value: number, minimum: number, maximum: number): number =>
@@ -458,7 +459,17 @@ export class ApertureGenerator {
         objectFamily: isAdvanced ? "advanced" : objectTemplate.id.startsWith("A1") ? "rich" : "legacy",
       },
     };
-    const validation = validateApertureQuestion(baseQuestion);
+    // Independent solver check: rebuild the object from its model parameters
+    // (templateId + seed) and judge every choice against all six principal
+    // projections under rotation/mirror equivalence and containment. The
+    // solver sees neither the correct index nor the target fingerprint, so
+    // a generator-side target/distractor mistake rejects the seed here.
+    const solution = solveApertureWithKernel(this.#kernel, {
+      templateId: objectTemplate.id,
+      seed,
+      choices: choices.map(({ silhouette }) => silhouette),
+    });
+    const validation = validateApertureQuestion(baseQuestion, solution);
     if (!validation.passed) {
       const failures = validation.checks.filter(({ passed }) => !passed).map(({ id }) => id);
       throw new Error(`Rejected aperture question: ${failures.join(", ")}`);

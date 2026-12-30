@@ -154,7 +154,7 @@ export const generateBatch = async (
         );
         generated += group.length;
         for (const question of group) {
-          const validation = engine.validate(question);
+          const validation = await engine.validateAsync(question);
           if (!validation.passed) throw new Error(`validation:${validation.failures.join(",")}`);
           if (!duplicateDetector.accept(question)) {
             rejected.duplicate = (rejected.duplicate ?? 0) + 1;

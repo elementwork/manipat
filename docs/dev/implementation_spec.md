@@ -1006,10 +1006,30 @@ rotated arbitrarily before entering and may enter from either direction, so
 in-plane rotation and mirror/inverse variants of the correct silhouette are
 equivalent correct openings. The correct aperture may be presented rotated;
 a rotated or mirrored copy of the correct silhouette must never be used as a
-distractor. Batch 2 implements the full equivalence check
+distractor. Batch 2 implemented the full equivalence check
 (`silhouetteEquivalent` with rotation + reflection over all 6 principal
-projections); batch 1 code must not hard-code the opposite assumption. This
-resolves the Research §3.1 vs §5.3 tension in favor of §3.1.
+projections). This resolves the Research §3.1 vs §5.3 tension in favor of
+§3.1.
+
+**Implemented solver semantics (batch 2, 2026-12-30).** The independent
+solver (`packages/pat-aperture/src/solver.ts`) sees only model parameters
+(template id + seed) and the choice silhouettes — never
+`targetFingerprint`/`correctChoiceIndex`. It rebuilds the object,
+recomputes all 6 principal projections, and reports per choice:
+*exact* (congruent to a principal projection under translation, arbitrary
+in-plane rotation and reflection; scale is part of identity) and
+*containing* (some principal projection fits inside the choice under the
+same motions). A larger-than-projection opening is not the exact aperture,
+but if the object physically fits through it, it is a second defensible
+answer, so a valid question has exactly one exact choice and exactly one
+containing choice, the same index. Containment is a true region test
+(vertices inside the union plus edge subdivision at boundary crossings),
+not vertex-only; the motion search is bounded candidate placement
+(edge-aligned rotations, centroid/bbox/vertex-contact translations), not a
+complete motion-planning proof. Non-principal insertion axes are out of
+scope. The synchronous validator without a solver result cannot detect a
+zero-solution question; `PatEngine.validateAsync` (used by CLI validate
+and batch generation) always runs the solver.
 
 Implement two modes explicitly.
 
@@ -1078,7 +1098,8 @@ Reject unless:
 
 - correct opening matches;
 - each distractor fails matching/containment, where matching is up to
-  rotation/mirror equivalence (§16.3 decision; full check lands in batch 2);
+  rotation/mirror equivalence (§16.3; implemented in batch 2 — the solver's
+  exact and containing sets must both be exactly the correct index);
 - no two choices are equivalent within tolerance;
 - silhouette is visually meaningful;
 - silhouette complexity is within configured range;
@@ -1216,6 +1237,29 @@ Prefer structural mutations:
 Every choice must pass uniqueness checks.
 
 ## 17.8 TFE validation
+
+**Implemented solver semantics (batch 2, 2026-12-30).** The independent
+solver (`packages/pat-view-recognition/src/solver.ts`) sees only presented
+information (given two views' segments, missing view, choice segments) —
+never `targetFingerprint`/`correctChoiceIndex`/mutation metadata. Each
+choice must be *proved* consistent or inconsistent with the given views:
+structure (frames), shared-axis extent alignment in absolute coordinates
+(top–front width X, front–end height Z, top–end depth Y), segment
+correspondence in both directions (every choice segment, and every given
+segment, must be explainable by a depth assignment whose projections are
+covered by the other views' segment unions, hidden lines included), and —
+when all three views are axis-aligned — an exact orthogonal-solid SAT
+check (`cell-sat.ts`) that a solid exists whose three views match the
+presented visible/hidden line semantics. The validator requires exactly
+one consistent choice, equal to the labelled answer, with every distractor
+carrying a named inconsistency reason. Boundaries: slanted/curved views
+get the correspondence checks only (necessary, not sufficient); SAT
+timeout/oversize returns unknown and counts as consistent (conservative:
+distractors are never admitted on unknown, and a resulting multi-solution
+fails validation); atomic intervals under 1 model unit do not constrain
+visible/hidden state. Distractor admission uses the solver, so emitted
+questions have provable uniqueness; seeds whose correct view carries a
+visibility-sampling artifact are rejected instead of emitted.
 
 Mandatory:
 
@@ -1392,6 +1436,20 @@ Reverse fold transformations in reverse order.
 Each punch image propagates through reflection history.
 
 Ground truth final pattern is computed exactly.
+
+**Implemented solver semantics (batch 2, 2026-12-30).** The independent
+solver (`packages/pat-paper-folding/src/solver.ts`) sees only the presented
+fold sequence and punch positions plus choice hole sets — never
+fingerprints/`correctChoiceIndex`/explanation. It derives each stage's
+paper footprint from the folds alone, then computes punch preimages in
+reverse fold order: a point's preimages are itself (stationary layer) and
+its mirror across the fold line (folded layer), each kept only where paper
+actually covers that stage — so a punch in a single-layer region does not
+invent mirrored holes. A punch exactly on a fold line mirrors to itself
+(one completed hole, the §19.4 half-hole semantics at point level; punch
+placement on fold lines lands in batch 4). The validator requires exactly
+one choice whose hole set equals the solver's, equal to the labelled
+answer; multi-solution, zero-solution and label mismatch all fail.
 
 ## 19.6 Distractors
 
@@ -1580,6 +1638,27 @@ Given a 2D net:
 4. compare folded logical polyhedron topology;
 5. verify face pattern orientation.
 
+**Implemented solver semantics and fold convention (batch 2, 2026-12-30).**
+The independent solver (`packages/pat-form-development/src/solver.ts`) sees
+only presented information (net geometry, choice presented vertices) —
+never `targetFingerprint`/`correctChoiceIndex`/the generator's polyhedron.
+**Fold convention: fold into the screen, printed side out** — the viewer
+sees the printed side of the net (x right, y down), the solid interior is
+on the unprinted side, and the mirror solid obtained by folding outward
+(printed side in) is rejected. A choice is foldable iff net faces can be
+assigned to ordered vertex rings of the choice such that face distance
+matrices match with orientation preserved, every hinge maps to one shared
+edge traversed in opposite directions, the result is a closed oriented
+surface (each edge twice, opposite directions; V−E+F=2; positive signed
+volume), and disjoint faces do not interpenetrate. The solver reports
+adjacency, opposite (anti-parallel normal) and nonadjacent face pairs.
+Pattern-free boundary: patterns are not solver input yet (batch 4), so
+choices differing only in pattern position/orientation are undecidable and
+the validator fails closed on patterned questions; achiral solids' mirrors
+genuinely fold and are judged foldable — mirror distractors therefore
+require patterns first, and generator admission filters any candidate the
+solver judges foldable.
+
 ## 21.5 Distractors
 
 Create subtle invalid options:
@@ -1594,6 +1673,9 @@ Create subtle invalid options:
 ## 21.6 Validator
 
 Correct answer must uniquely fold to intended target including face markings.
+Implemented (batch 2): exactly one choice foldable under §21.4, equal to the
+labelled answer, every distractor proved not foldable; rendered-choice
+uniqueness compares SVGs with title letters stripped.
 
 ---
 
@@ -2791,7 +2873,7 @@ Decisions already made (2026-12-30) — do not reopen without the user:
 ```text
 END view = right-side (camera at +X), FRONT camera at -Y looking toward +Y (§5.1)
 Aperture rotation/mirror variants of the correct silhouette are equivalent
-  correct openings, never distractors (§16.3; full equivalence check in batch 2)
+  correct openings, never distractors (§16.3; full equivalence check implemented in batch 2)
 Paper half-holes supported: punch may sit on a fold line/edge, half-circle
   while folded, mirror-completed to a complete round hole when unfolded;
   final pattern never contains half-holes (§19.4; implementation in batch 4)

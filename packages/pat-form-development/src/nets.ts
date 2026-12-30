@@ -1,5 +1,6 @@
 import type { Vec2, Vec3 } from "@manipat/core";
 import { areFacesAdjacent, buildFaceAdjacency } from "./adjacency.js";
+import { createNetFoldSolver } from "./solver.js";
 import type {
   LogicalPolyhedron,
   NetConnection,
@@ -7,19 +8,33 @@ import type {
   PolyhedronNet,
 } from "./types.js";
 
-const square = (x: number, y: number): readonly Vec2[] => [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
+const square = (x: number, y: number, size: number): readonly Vec2[] =>
+  [[x, y], [x + size, y], [x + size, y + size], [x, y + size]];
+
+const rectangle = (x: number, y: number, width: number, height: number): readonly Vec2[] =>
+  [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+
+// True unfolded dimensions of the static solids in polyhedra.ts (the audit
+// found the previous legacy nets were unit-sized sketches that could not
+// fold into their solids): cube faces are 2x2; the triangular prism has
+// profile sides 2 and hypot(1, 1.8) with depth 2; the square pyramid has a
+// 2x2 base and triangular sides of altitude hypot(1, 1.7).
+const TRIANGLE_SIDE = Math.hypot(1, 1.8);
+const TRIANGLE_APEX_OFFSET = 2 / TRIANGLE_SIDE;
+const TRIANGLE_ALTITUDE = Math.sqrt(4 - TRIANGLE_APEX_OFFSET ** 2);
+const PYRAMID_ALTITUDE = Math.hypot(1, 1.7);
 
 /** Legacy fixed nets retained for v1 question replay and previews. */
 const LEGACY_NETS: Readonly<Partial<Record<LogicalPolyhedron["id"], PolyhedronNet>>> = {
   cube: {
     polyhedronId: "cube",
     faces: [
-      { faceId: "front", polygon: square(1, 1) },
-      { faceId: "left", polygon: square(0, 1) },
-      { faceId: "right", polygon: square(2, 1) },
-      { faceId: "top", polygon: square(1, 2) },
-      { faceId: "bottom", polygon: square(1, 0) },
-      { faceId: "back", polygon: square(1, 3) },
+      { faceId: "front", polygon: square(2, 2, 2) },
+      { faceId: "left", polygon: square(0, 2, 2) },
+      { faceId: "right", polygon: square(4, 2, 2) },
+      { faceId: "top", polygon: square(2, 4, 2) },
+      { faceId: "bottom", polygon: square(2, 0, 2) },
+      { faceId: "back", polygon: square(2, 6, 2) },
     ],
     connections: [
       { faceA: "front", faceB: "left" }, { faceA: "front", faceB: "right" },
@@ -30,11 +45,25 @@ const LEGACY_NETS: Readonly<Partial<Record<LogicalPolyhedron["id"], PolyhedronNe
   "triangular-prism": {
     polyhedronId: "triangular-prism",
     faces: [
-      { faceId: "rect-01", polygon: square(0, 1) },
-      { faceId: "rect-12", polygon: square(1, 1) },
-      { faceId: "rect-20", polygon: square(2, 1) },
-      { faceId: "triangle-a", polygon: [[1, 1], [2, 1], [1.5, 0.15]] },
-      { faceId: "triangle-b", polygon: [[1, 2], [1.5, 2.85], [2, 2]] },
+      { faceId: "rect-01", polygon: rectangle(0, 0, 2, 2) },
+      { faceId: "rect-12", polygon: rectangle(2, 0, TRIANGLE_SIDE, 2) },
+      { faceId: "rect-20", polygon: rectangle(2 + TRIANGLE_SIDE, 0, TRIANGLE_SIDE, 2) },
+      {
+        faceId: "triangle-a",
+        polygon: [
+          [2, 0],
+          [2 + TRIANGLE_SIDE, 0],
+          [2 + TRIANGLE_APEX_OFFSET, -TRIANGLE_ALTITUDE],
+        ],
+      },
+      {
+        faceId: "triangle-b",
+        polygon: [
+          [2, 2],
+          [2 + TRIANGLE_APEX_OFFSET, 2 + TRIANGLE_ALTITUDE],
+          [2 + TRIANGLE_SIDE, 2],
+        ],
+      },
     ],
     connections: [
       { faceA: "rect-01", faceB: "rect-12" },
@@ -46,11 +75,11 @@ const LEGACY_NETS: Readonly<Partial<Record<LogicalPolyhedron["id"], PolyhedronNe
   "square-pyramid": {
     polyhedronId: "square-pyramid",
     faces: [
-      { faceId: "base", polygon: square(1, 1) },
-      { faceId: "side-front", polygon: [[1, 1], [2, 1], [1.5, 0.1]] },
-      { faceId: "side-right", polygon: [[2, 1], [2.9, 1.5], [2, 2]] },
-      { faceId: "side-back", polygon: [[1, 2], [2, 2], [1.5, 2.9]] },
-      { faceId: "side-left", polygon: [[1, 1], [1, 2], [0.1, 1.5]] },
+      { faceId: "base", polygon: square(0, 0, 2) },
+      { faceId: "side-front", polygon: [[0, 0], [2, 0], [1, -PYRAMID_ALTITUDE]] },
+      { faceId: "side-right", polygon: [[2, 0], [2 + PYRAMID_ALTITUDE, 1], [2, 2]] },
+      { faceId: "side-back", polygon: [[0, 2], [1, 2 + PYRAMID_ALTITUDE], [2, 2]] },
+      { faceId: "side-left", polygon: [[0, 0], [-PYRAMID_ALTITUDE, 1], [0, 2]] },
     ],
     connections: [
       { faceA: "base", faceB: "side-front" }, { faceA: "base", faceB: "side-right" },
@@ -448,6 +477,44 @@ export interface NetVerification {
   readonly errors: readonly string[];
 }
 
+/**
+ * Undirected congruence between a net polygon and a solid face: the full
+ * pairwise-distance matrices must agree under some cyclic shift, in either
+ * traversal direction. (Traversal direction relative to the printed side
+ * is the fold solver's concern; this checks true face dimensions, which
+ * the audit found verifyNet never verified.)
+ */
+const netFaceMatchesSolidFace = (
+  polygon: readonly Vec2[],
+  vertexIds: readonly number[],
+  vertices: readonly Vec3[],
+  tolerance: number,
+): boolean => {
+  const size = polygon.length;
+  if (size !== vertexIds.length || size < 3) return false;
+  const solidPoints = vertexIds.map((id) => vertices[id]);
+  if (solidPoints.some((point) => point === undefined)) return false;
+  const points = solidPoints as readonly Vec3[];
+  for (const direction of [1, -1] as const) {
+    for (let shift = 0; shift < size; shift += 1) {
+      let matches = true;
+      for (let first = 0; first < size && matches; first += 1) {
+        for (let second = 0; second < size; second += 1) {
+          const solidFirst = points[((shift + direction * first) % size + size) % size]!;
+          const solidSecond = points[((shift + direction * second) % size + size) % size]!;
+          if (Math.abs(distance2(polygon[first]!, polygon[second]!)
+            - distance3(solidFirst, solidSecond)) > tolerance) {
+            matches = false;
+            break;
+          }
+        }
+      }
+      if (matches) return true;
+    }
+  }
+  return false;
+};
+
 export const verifyNet = (
   polyhedron: LogicalPolyhedron,
   net: PolyhedronNet,
@@ -456,6 +523,7 @@ export const verifyNet = (
   const adjacency = buildFaceAdjacency(polyhedron);
   const faceIds = new Set(polyhedron.faces.map(({ id }) => id));
   const netIds = new Set(net.faces.map(({ faceId }) => faceId));
+  if (net.polyhedronId !== polyhedron.id) errors.push("Net polyhedron id does not match");
   if (netIds.size !== faceIds.size || [...faceIds].some((id) => !netIds.has(id))) errors.push("Net does not contain every face exactly once");
   if (net.connections.length !== polyhedron.faces.length - 1) errors.push("Net connections do not form a spanning tree");
   if (net.connections.some(({ faceA, faceB }) => !areFacesAdjacent(adjacency, faceA, faceB))) errors.push("Net contains a non-adjacent face connection");
@@ -470,5 +538,28 @@ export const verifyNet = (
   }
   if (reached.size !== net.faces.length) errors.push("Net is disconnected");
   if (netHasOverlap(net)) errors.push("Net faces overlap");
+  // Hinge structure from presentation geometry alone: connections form a
+  // tree and each shares exactly one coincident edge segment in the plane,
+  // with no unconnected pair of faces sharing a segment.
+  if (!createNetFoldSolver(net).validNet) {
+    errors.push("Net hinge connections do not share true coincident edges");
+  }
+  const extent = Math.max(
+    ...polyhedron.vertices.flatMap((vertex) => vertex.map(Math.abs)),
+    1e-9,
+  );
+  const tolerance = extent * 1e-6;
+  for (const netFace of net.faces) {
+    const solidFace = polyhedron.faces.find(({ id }) => id === netFace.faceId);
+    if (solidFace === undefined
+      || !netFaceMatchesSolidFace(
+        netFace.polygon,
+        solidFace.vertexIds,
+        polyhedron.vertices,
+        tolerance,
+      )) {
+      errors.push(`Net face ${netFace.faceId} dimensions do not match the solid face`);
+    }
+  }
   return { valid: errors.length === 0, errors };
 };

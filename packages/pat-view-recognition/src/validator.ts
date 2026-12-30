@@ -5,7 +5,7 @@ import {
   parseSvgDisplayScale,
   parseSvgViewBox,
 } from "./render.js";
-import { solveTfeQuestion } from "./solver.js";
+import { analyzeTfeChoices } from "./solver.js";
 import type { TfeQuestion, TfeValidationResult } from "./types.js";
 
 const segmentLength = ({ a, b }: Segment2): number => Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -82,7 +82,16 @@ const hasSharedDisplayScale = (question: TfeQuestion): boolean => {
 };
 
 export const validateTfeQuestion = (question: TfeQuestion): TfeValidationResult => {
-  const matches = solveTfeQuestion(question);
+  // Independent solver over presented information only: given views,
+  // missing view name, choice geometry. The stored answer fields are
+  // used below only to check the solver's verdict against them.
+  const analyses = analyzeTfeChoices({
+    givenViews: question.prompt.givenViews,
+    missingView: question.prompt.missingView,
+    choices: question.choices,
+  });
+  const matches = analyses.flatMap((analysis, index) =>
+    analysis.consistent ? [index] : []);
   const allViews = [
     ...question.prompt.givenViews.map(({ view }) => view),
     ...question.choices.map(({ view }) => view),
@@ -112,10 +121,17 @@ export const validateTfeQuestion = (question: TfeQuestion): TfeValidationResult 
     )),
     check("exactly-one-answer", matches.length === 1),
     check("correct-index", matches[0] === question.correctChoiceIndex),
+    check("correct-choice-consistent",
+      analyses[question.correctChoiceIndex]?.consistent === true),
+    check("distractors-refuted", analyses.every((analysis, index) =>
+      index === question.correctChoiceIndex
+      || (!analysis.consistent && analysis.inconsistencies.length > 0))),
+    check("given-choice-structure", analyses.every((analysis) =>
+      analysis.inconsistencies.every(({ kind }) => kind !== "structure"))),
     check("no-zero-length-lines", allSegments.every((segment) => segmentLength(segment) > EPS.projection)),
     check("renderable-svg", question.prompt.givenViews.every(({ svg }) => svg.startsWith("<svg"))
       && question.choices.every(({ svg }) => svg.startsWith("<svg"))),
     check("shared-display-scale", hasSharedDisplayScale(question)),
   ];
-  return { passed: checks.every(({ passed }) => passed), checks, matchingChoiceIndices: matches };
+  return { passed: checks.every(({ passed }) => passed), checks, matchingChoiceIndices: matches, analyses };
 };
