@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -98,6 +98,36 @@ describe("solution output CLI", () => {
     await generate(keyPath, "form", ["--solutions", "key"]);
     const keyValidation = await execFileAsync(process.execPath, [cli, "validate", keyPath]);
     expect(JSON.parse(keyValidation.stdout)).toMatchObject({ passed: true, questionCount: 1 });
+  }, 30_000);
+
+  it("default output filename never contains the seed and never overwrites", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "manipat-default-output-"));
+    const seed = "do-not-leak-this-seed";
+    const run = async (extra: readonly string[]): Promise<string> => {
+      const { stdout } = await execFileAsync(process.execPath, [
+        cli, "generate", "category", "angle",
+        "--count", "1", "--seed", seed, "--difficulty", "1", "--offline",
+        ...extra,
+      ], { cwd: directory });
+      const match = /^Output: (.+)$/m.exec(stdout);
+      expect(match).not.toBeNull();
+      return match![1]!;
+    };
+    // --solutions none is the student file: its filename must not
+    // carry the seed (seed + difficulty regenerates the answer key).
+    const first = await run(["--solutions", "none"]);
+    expect(path.basename(first)).toBe("exam.html");
+    expect(first).not.toContain(seed);
+    const firstContent = await readFile(first, "utf8");
+    // A second default run picks the next free name instead of
+    // overwriting; key mode uses the same seed-free default.
+    const second = await run(["--solutions", "key"]);
+    expect(path.basename(second)).toBe("exam-2.html");
+    expect(second).not.toContain(seed);
+    expect(await readFile(first, "utf8")).toBe(firstContent);
+    const names = await readdir(path.join(directory, "output"));
+    expect(names.sort()).toEqual(["exam-2.html", "exam.html"]);
+    expect(names.join(" ")).not.toContain(seed);
   }, 30_000);
 
   it("documents the solution modes in help", async () => {

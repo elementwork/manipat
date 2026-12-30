@@ -89,7 +89,7 @@ export const validateAngleQuestion = (question: AngleQuestion): AngleValidationR
   // Difficulty-band conformance (difficulty.ts): every adjacent gap
   // inside the band range, full-circle rotation, ray lengths inside
   // the layout range, the arm-length correlation at or below the band
-  // cap (never the helpful positive cue at high bands), and a stratum
+  // cap (cap 1 = arms independent of measure; see difficulty.ts), and a stratum
   // the band actually samples. The recorded difficultyComponents must
   // match the spec table and the drawn geometry — a question whose
   // metadata claims a band its geometry does not meet is invalid,

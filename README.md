@@ -70,7 +70,9 @@ pnpm dat doctor
 
 ## Quick start
 
-Generate a complete 90-question set:
+Generate a complete 90-question set. `--solutions key` embeds the
+canonical questions (including the answer key) so the file can be
+validated, inspected, and opened in the interactive viewer:
 
 ```bash
 pnpm dat generate set \
@@ -78,6 +80,7 @@ pnpm dat generate set \
   --seed exam-001 \
   --difficulty 3 \
   --offline \
+  --solutions key \
   --output ./output/exam-001.html
 ```
 
@@ -88,6 +91,15 @@ Validate all embedded questions:
 ```bash
 pnpm dat validate ./output/exam-001.html
 ```
+
+> **Solution modes.** The default is `--solutions none`: a
+> student-facing file with answers, seeds, and canonical data
+> stripped out. It prints fine, but it cannot be validated,
+> inspected, or opened in the viewer — generate a `--solutions key`
+> (answer key) or `--solutions full` (key + explanations) copy for
+> those. Without `--output`, files land in `./output/exam.html`
+> (`exam-2.html`, … if taken; the default name never contains the
+> seed).
 
 ## Interactive viewer modes
 
@@ -186,6 +198,7 @@ pnpm dat generate category aperture \
   --difficulty 5 \
   --seed aperture-hard-001 \
   --offline \
+  --solutions key \
   --output ./output/aperture-hard-001.html
 ```
 
@@ -239,14 +252,14 @@ pnpm dat list categories
 # List difficulty names
 pnpm dat list difficulties
 
-# Generate the default full set
-pnpm dat generate set --seed exam-001 --offline --output ./output/exam-001.html
+# Generate the default full set (key mode: validatable/viewable; omit --solutions for a stripped student file)
+pnpm dat generate set --seed exam-001 --offline --solutions key --output ./output/exam-001.html
 
 # Generate one category
-pnpm dat generate category tfe --count 10 --difficulty 4 --seed tfe-001 --offline --output ./output/tfe-001.html
+pnpm dat generate category tfe --count 10 --difficulty 4 --seed tfe-001 --offline --solutions key --output ./output/tfe-001.html
 
 # Generate selected categories
-pnpm dat generate categories --categories aperture,tfe,paper --count 5 --difficulty 3 --seed mixed-001 --offline --output ./output/mixed-001.html
+pnpm dat generate categories --categories aperture,tfe,paper --count 5 --difficulty 3 --seed mixed-001 --offline --solutions key --output ./output/mixed-001.html
 
 # Validate generated/persisted questions
 pnpm dat validate ./output/exam-001.html
@@ -287,7 +300,9 @@ Produces a standalone HTML exam containing:
 - section directions;
 - deterministic page layout;
 - embedded prompt/choice SVGs;
-- embedded canonical question JSON;
+- embedded canonical question JSON (`--solutions key|full` only; the
+  default `--solutions none` file is stripped of answers, seeds, and
+  canonical data and cannot be validated or viewed interactively);
 - shared Cube Counting figures;
 - answer sheet;
 - Letter portrait print CSS;

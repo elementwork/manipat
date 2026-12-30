@@ -1356,8 +1356,10 @@ Use minimum pairwise angular difference.
 
 Bands (batch 5, aligned to the Research Reference: real adjacent gaps are
 commonly ~3–5°, 2° is already harder-than-real hard mode; do not compress
-gaps further — difficulty comes from arm-length anti-correlation, full-circle
-rotation and angle-stratum layering instead):
+gaps further — difficulty comes from full-circle rotation and angle-stratum
+layering instead; arm lengths are independent of measure at every
+band — systematic anti-correlation proved to be a learnable signal
+(longest arm = smallest angle 61% at d5) and was removed):
 
 ```text
 band 1: 8–12°
@@ -1368,7 +1370,8 @@ band 5: 2.5–3.5°
 ```
 
 Every adjacent gap must land in band; the validator checks `gap-band`,
-arm-correlation band, rotation range and stratum allowance, and
+arm-independence (correlation target 0, no conditioning cap),
+rotation range and stratum allowance, and
 `metadata.difficultyComponents` records the actuals.
 
 ---
@@ -1903,7 +1906,7 @@ band consistency. There is no silent fallback: construction guarantees the
 band or bounded rejection sampling throws; any recorded fallback/distractor
 substitution is explicit in components and batch stats
 (`difficultyFallbacks`, transitions). D4 and D5 differ measurably in every
-category (e.g. Angle gap median and arm correlation, Paper distractor
+category (e.g. Angle gap median and obtuse-stratum share, Paper distractor
 distance median, Form deformation %, Aperture distractor similarity, TFE
 perturbation % and cylinder rate, Cube count/hidden-essential means).
 
@@ -1916,8 +1919,8 @@ size); Paper distractor hole-set distance bands (d5 centred on distance 2
 with real distance-1 distractors) from folding-semantic error mutations;
 Form deformation % descends to 5–8% at d5 with a distractor-kind ladder and
 randomised (not always 0/1/2/3) view orientations; Angle gap bands per
-§18.4 with arm-length anti-correlation, full-circle rotation and stratum
-layering; Cube scale rises with band toward a hard cap of 32 cubes
+§18.4 with arm lengths independent of measure, full-circle
+rotation and stratum layering; Cube scale rises with band toward a hard cap of 32 cubes
 (owner decision 2026-12-30; validator asserts cubeCount <= 32, d5 median
 ~24) with difficulty primarily in structure (hidden-essential, floating,
 depth), compact-block entry questions at d1.
