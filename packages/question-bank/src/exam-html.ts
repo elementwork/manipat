@@ -1,4 +1,5 @@
 import { canonicalStringify, type JsonValue, type PatQuestionType } from "@manipat/core";
+import { ConfigurationError } from "./errors.js";
 import type { AnyPatQuestion } from "./types.js";
 
 export const EXAM_DATA_SCRIPT_ID = "manipat-exam-data";
@@ -38,6 +39,13 @@ export interface ExamHtmlOptions {
   readonly requestedCategoryCounts: Readonly<Partial<Record<PatQuestionType, number>>>;
   readonly acceptedCategoryCounts: Readonly<Record<string, number>>;
   readonly difficultyDistribution: Readonly<Record<string, number>>;
+  /**
+   * Cover-page time limit in minutes. When omitted it is derived from the
+   * question count at the DAT PAT pace (90 questions / 60 minutes, i.e.
+   * 40 seconds per question, rounded up), so a 15-question section set
+   * reads 10 minutes instead of a hard-coded 60.
+   */
+  readonly timeLimitMinutes?: number;
   /**
    * Embedded-data mode; defaults to `"canonical"` so existing
    * validate/inspect/study workflows keep working. Student-facing exports
@@ -387,16 +395,45 @@ const cubeSectionPages = (
 };
 
 const answerSheet = (questions: readonly AnyPatQuestion[]): string => {
+  // Column count follows each question's own choice count (4 for
+  // TFE/angle/form, 5 for aperture/paper/cube), including in mixed sets:
+  // a four-choice item must not render a phantom fifth bubble column just
+  // because another section has five choices.
   const items = questions.map((question, index) => {
     const choices = Array.from({ length: question.choices.length }, (_, choiceIndex) => `<span>${answerLetter(choiceIndex)} ○</span>`).join("");
-    return `<div class="answer-item"><b>${index + 1}</b>${choices}</div>`;
+    return `<div class="answer-item" style="--answer-choices:${question.choices.length}"><b>${index + 1}</b>${choices}</div>`;
   }).join("");
   const singlePageClass = questions.length <= 90 ? " answer-sheet-single-page" : "";
-  const maxChoices = Math.max(1, ...questions.map(({ choices }) => choices.length));
-  return `<section class="exam-page answer-sheet${singlePageClass}"><header class="section-header"><div><strong>Answer Sheet</strong><span>Mark one answer for each question.</span></div></header><div class="answer-grid" style="--answer-choices:${maxChoices}">${items}</div></section>`;
+  return `<section class="exam-page answer-sheet${singlePageClass}"><header class="section-header"><div><strong>Answer Sheet</strong><span>Mark one answer for each question.</span></div></header><div class="answer-grid">${items}</div></section>`;
 };
 
-const coverPage = (questions: readonly AnyPatQuestion[], options: ExamHtmlOptions): string => `<section class="exam-page cover-page"><div class="cover-content"><p class="eyebrow">ManipAT</p><h1>Perceptual Ability Practice Test</h1><p class="cover-meta">${questions.length} questions · 60 minutes · printable full set</p><div class="cover-rule"></div><h2>Instructions</h2><p>Work through all six sections in order. Choose the single best answer for each question. Use the separate answer sheet to record responses.</p><dl><div><dt>Seed</dt><dd>${escapeHtml(options.seed)}</dd></div><div><dt>Profile</dt><dd>${escapeHtml(options.profile)}</dd></div><div><dt>Difficulty</dt><dd>${escapeHtml(options.difficulty)}</dd></div></dl></div></section>`;
+/** DAT PAT pace: 90 questions in 60 minutes. */
+export const examTimeLimitMinutes = (
+  questionCount: number,
+  override?: number,
+): number => {
+  if (override !== undefined) {
+    if (!Number.isInteger(override) || override <= 0) {
+      throw new ConfigurationError(
+        `Exam timeLimitMinutes must be a positive integer, got ${String(override)}`,
+      );
+    }
+    return override;
+  }
+  return Math.ceil(questionCount * 40 / 60);
+};
+
+const coverPage = (questions: readonly AnyPatQuestion[], options: ExamHtmlOptions): string => {
+  const sectionCount = new Set(questions.map(({ type }) => type)).size;
+  const minutes = examTimeLimitMinutes(questions.length, options.timeLimitMinutes);
+  const sectionWord = sectionCount === 1 ? "section" : "sections";
+  const questionWord = questions.length === 1 ? "question" : "questions";
+  const minuteWord = minutes === 1 ? "minute" : "minutes";
+  const instruction = sectionCount === 1
+    ? "Work through the section in order."
+    : `Work through all ${sectionCount} sections in order.`;
+  return `<section class="exam-page cover-page"><div class="cover-content"><p class="eyebrow">ManipAT</p><h1>Perceptual Ability Practice Test</h1><p class="cover-meta">${questions.length} ${questionWord} · ${minutes} ${minuteWord} · ${sectionCount} ${sectionWord}</p><div class="cover-rule"></div><h2>Instructions</h2><p>${instruction} Choose the single best answer for each question. Use the separate answer sheet to record responses.</p><dl><div><dt>Seed</dt><dd>${escapeHtml(options.seed)}</dd></div><div><dt>Profile</dt><dd>${escapeHtml(options.profile)}</dd></div><div><dt>Difficulty</dt><dd>${escapeHtml(options.difficulty)}</dd></div></dl></div></section>`;
+};
 
 const style = String.raw`<style>
   :root{color-scheme:light;--ink:#111;--line:#222;--paper:#fff;--screen:#e8ebe9}*{box-sizing:border-box}html{background:var(--screen)}body{background:var(--screen);color:var(--ink);font-family:Arial,Helvetica,sans-serif;margin:0}.exam{margin:0 auto;max-width:8.5in}.exam-page{background:#fff;box-shadow:0 2px 14px #0002;margin:18px auto;min-height:11in;padding:.28in;width:8.5in}.section-header{align-items:flex-start;border-bottom:1.5px solid #111;display:flex;justify-content:space-between;margin-bottom:.1in;padding-bottom:.07in}.section-header div{display:flex;flex-direction:column;gap:2px}.section-header strong{font-size:13pt}.section-header span{font-size:7.5pt;line-height:1.25;max-width:6.6in}.section-header small{font-size:7pt;white-space:nowrap}.question-stack{display:flex;flex-direction:column}.exam-question{height:1.93in;position:relative}.category-view-recognition .exam-question{height:2.36in}.category-paper-folding .exam-question{height:2.36in}.question-number{font-size:7pt;font-weight:700;left:3px;position:absolute;top:3px;z-index:2}.question-row{display:block;height:100%;width:100%}.cube-stack{display:flex;flex-direction:column;gap:.06in}.cube-figure-group{height:2.28in}.cube-group-svg{display:block;height:100%;width:100%}.cover-page{align-items:center;display:flex;justify-content:center}.cover-content{max-width:6.6in}.eyebrow{font-size:11pt;font-weight:700;letter-spacing:.14em;text-transform:uppercase}.cover-content h1{font-size:28pt;margin:.1in 0}.cover-meta{font-size:12pt}.cover-rule{border-top:2px solid #111;margin:.45in 0}.cover-content h2{font-size:15pt}.cover-content p{font-size:10pt;line-height:1.5}.cover-content dl{border-top:1px solid #777;margin-top:.4in;padding-top:.2in}.cover-content dl div{display:grid;font-size:9pt;grid-template-columns:1.2in 1fr;margin:.08in 0}.cover-content dt{font-weight:700}.cover-content dd{margin:0}.answer-grid{display:grid;gap:.08in .18in;grid-template-columns:repeat(3,1fr);padding-top:.08in}.answer-item{align-items:center;border-bottom:1px solid #bbb;display:grid;font-size:8.5pt;grid-template-columns:.3in repeat(var(--answer-choices,5),1fr);min-height:.25in}.answer-item span{text-align:center}
@@ -591,6 +628,8 @@ export const renderExamHtml = (
   options: ExamHtmlOptions,
 ): string => {
   const dataMode = options.dataMode ?? "canonical";
+  // Validate the override even for an empty question list.
+  examTimeLimitMinutes(questions.length, options.timeLimitMinutes);
   const manifestOptions: ExamHtmlOptions = {
     seed: options.seed,
     profile: options.profile,
@@ -600,6 +639,9 @@ export const renderExamHtml = (
     requestedCategoryCounts: options.requestedCategoryCounts,
     acceptedCategoryCounts: options.acceptedCategoryCounts,
     difficultyDistribution: options.difficultyDistribution,
+    ...(options.timeLimitMinutes === undefined
+      ? {}
+      : { timeLimitMinutes: options.timeLimitMinutes }),
   };
   const effectiveOptions: ExamHtmlOptions = dataMode === "stripped"
     ? { ...manifestOptions, seed: EXAM_SEED_WITHHELD }

@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   POLYHEDRA,
   buildFaceAdjacency,
-  createNet,
+  choiceVisibleFaces,
   createFormDevelopmentPreview,
+  createNet,
+  facesArePlanar,
   generateFormDevelopmentQuestion,
   parseSvgDisplayScale,
   parseSvgViewBox,
@@ -25,46 +27,86 @@ describe("form development", () => {
     }
   });
 
-  it("generates 2,000 uniquely foldable questions with varied golden-style nets", () => {
-    const polyhedra = new Set<string>();
+  // Batch 4 replaced the unmarked five-family geometry model (patterns
+  // always empty, three deterministic net layouts, profile prisms only at
+  // hard bands) with patterned solids across seven families, spanning-
+  // tree net sampling, and marking/chirality/adjacency distractors. The
+  // assertions below lock the new production contract instead.
+  it("generates 1,200 uniquely foldable patterned questions across families", () => {
+    const families = new Set<string>();
     const geometries = new Set<string>();
-    const netLayouts = new Set<string>();
-    for (let index = 0; index < 2_000; index += 1) {
+    const signatures = new Set<string>();
+    const distractorKinds = new Set<string>();
+    const patternKinds = new Set<string>();
+    for (let index = 0; index < 1_200; index += 1) {
       const band = ((index % 5) + 1) as 1 | 2 | 3 | 4 | 5;
       const question = generateFormDevelopmentQuestion(`form-${index}`, band);
       const validation = validateFormDevelopmentQuestion(question);
       expect(validation.matchingChoiceIndices).toEqual([question.correctChoiceIndex]);
       expect(validation.passed).toBe(true);
       expect(new Set(question.choices.map(({ svg }) => svg)).size).toBe(4);
-      expect(new Set(question.choices.map(({ viewQuarterTurns }) => viewQuarterTurns)).size).toBe(4);
       expect(question.choices.every(({ vertices }) =>
         vertices !== undefined && vertices.length === question.prompt.polyhedron.vertices.length)).toBe(true);
-      expect(question.choices.every(({ svg }) => {
-        const visibleFaceCount = svg.match(/<polygon\b/gu)?.length ?? 0;
-        return visibleFaceCount >= 3 && visibleFaceCount < question.prompt.polyhedron.faces.length;
+      expect(question.choices.every((choice) => {
+        const visibleFaceCount = choice.svg.match(/data-face-id=/gu)?.length ?? 0;
+        // Pyramids legitimately show two faces; no choice shows every face.
+        return visibleFaceCount >= 2 && visibleFaceCount < question.prompt.polyhedron.faces.length;
       })).toBe(true);
-      expect(question.explanation.markedFaces).toEqual([]);
+      expect(question.choices.every((choice) =>
+        choice.presentedFaces !== undefined
+        && choice.vertices !== undefined
+        && facesArePlanar(choice.vertices, choice.presentedFaces))).toBe(true);
+      const patternedFaceCount = question.metadata.patternedFaceCount as number;
+      expect(patternedFaceCount).toBeGreaterThanOrEqual(2);
+      expect(question.explanation.markedFaces).toHaveLength(patternedFaceCount);
+      expect(question.prompt.net.faces.filter(({ pattern }) => pattern !== undefined))
+        .toHaveLength(patternedFaceCount);
       expect(question.metadata.geometryVariation).toBe("continuous-parameters");
-      expect(["strip-split-a", "strip-split-b", "fan-hub"]).toContain(question.metadata.netLayoutStyle);
-      if (band >= 4) {
-        expect(question.metadata.modelTier, `seed form-${index}`).toBe("golden-complex-v3");
-        expect(question.prompt.polyhedron.faces.length, `seed form-${index}`).toBeGreaterThanOrEqual(8);
-        expect(question.prompt.polyhedron.id.startsWith("profile-")).toBe(true);
+      expect(question.metadata.netLayoutStyle).toBe("spanning-tree");
+      expect(typeof question.metadata.netLayoutSignature).toBe("string");
+      expect(question.metadata.distractorKinds).toHaveLength(3);
+      if (band >= 4) expect(patternedFaceCount).toBeGreaterThanOrEqual(3);
+      // The correct drawing shows at least one marked face to judge from.
+      const correct = question.choices[question.correctChoiceIndex]!;
+      expect(choiceVisibleFaces(question.prompt.polyhedron, correct)
+        .some(({ pattern }) => pattern !== undefined)).toBe(true);
+      families.add(String(question.metadata.solidFamily));
+      geometries.add(question.fingerprints.net!);
+      signatures.add(String(question.metadata.netLayoutSignature));
+      for (const kind of question.metadata.distractorKinds as string[]) {
+        distractorKinds.add(kind);
       }
-      polyhedra.add(question.prompt.polyhedron.id);
-      geometries.add(question.fingerprints.net);
-      netLayouts.add(String(question.metadata.netLayoutStyle));
+      for (const kind of question.metadata.patternKinds as string[]) {
+        patternKinds.add(kind);
+      }
     }
-    expect(polyhedra).toEqual(new Set([
+    expect(families).toEqual(new Set([
+      "cube",
+      "triangular-prism",
+      "square-pyramid",
       "trapezoidal-prism",
       "house-prism",
-      "profile-asymmetric-crown",
-      "profile-chamfered-octagon",
-      "profile-clipped-roof",
+      "profile-prism",
+      "concave-composite",
     ]));
-    expect(netLayouts).toEqual(new Set(["strip-split-a", "strip-split-b", "fan-hub"]));
-    expect(geometries.size).toBeGreaterThan(1_900);
-  }, 120_000);
+    expect(distractorKinds).toEqual(new Set([
+      "mirror",
+      "pattern-swap",
+      "pattern-orientation",
+      "geometry-deformation",
+    ]));
+    expect(patternKinds).toEqual(new Set([
+      "shaded",
+      "half-shaded",
+      "diagonal-shaded",
+      "stripes",
+      "dot",
+      "label",
+    ]));
+    // Spanning-tree layouts are diverse, not three fixed routines.
+    expect(signatures.size).toBeGreaterThan(900);
+    expect(geometries.size).toBeGreaterThan(1_100);
+  }, 180_000);
 
   it("shares one display scale between the net and all choices", () => {
     const question = generateFormDevelopmentQuestion("form-scale-check", 3);

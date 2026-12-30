@@ -858,9 +858,24 @@ spin hides too much of the decisive outline are rejected.
 Decision (2026-12-30): in-plane rotation and mirror/inverse variants of the
 correct silhouette are equivalent correct openings (arbitrary rotation
 before entering, entry from either direction) and must never be distractors.
-Full equivalence checking lands in batch 2; do not hard-code the opposite.
+Implemented in batch 2 (2026-12-30): the independent solver rebuilds the
+object from template id + seed, recomputes all 6 principal projections and
+judges each choice exact (congruent under rotation/reflection) and
+containing (a principal projection fits inside it); a valid question has
+exactly one of each, the same index. Solvers never read
+`targetFingerprint`/`correctChoiceIndex`. Synchronous validation cannot
+detect a zero-solution Aperture question — use `PatEngine.validateAsync`
+(CLI validate and batch generation already do).
 
-Harder bands use richer multi-feature source geometry and higher projection complexity.
+Batch 4 (2026-12-30): vocabulary returns to base + 1-3 features (keyhole
+template library K01-K06; advanced 4-6-feature composites capped at ~19% of
+the pool at d4/d5, 0% at d1/d2). Distractors are semantic near-misses
+(protrusion added/removed, feature shift, single-parameter proportion,
+true non-principal silhouette, wrong projection, concavity), each proven
+by the solver neither equivalent nor containing; mirror/rotation variants
+are never distractors. Entry direction covers all 6 principal directions
+(3 standard + 3 inversion), presentation rotation is randomized, and
+distractor quality floors ban slit/rectangle-only silhouettes.
 
 Shared display scale (Aperture, TFE, Form): prompt/given and all choices in
 one question use model units as SVG units (`data-display-scale="1"`) with an
@@ -880,6 +895,31 @@ strict orthographic front/top/right-end views
 Visible edges are solid; hidden edges dashed.
 
 Distractors should remain coherent plausible projections rather than arbitrary line corruption.
+
+Batch 2 (2026-12-30): the independent solver proves each choice consistent
+or inconsistent with the given views from presented segments only —
+shared-axis extent alignment, bidirectional segment correspondence, and an
+exact orthogonal-solid SAT check for axis-aligned views. Every distractor
+must carry a named inconsistency reason; slanted/curved views get
+correspondence checks only (necessary, not sufficient).
+
+Batch 4 (2026-12-30): cylinder bosses, vertical/horizontal through-holes,
+wedges and rounded edges are in the generation vocabulary, including a
+diagonal composite (flat plate + back-left through-hole + front-right
+underside boss). Curved-view solver judgment remains correspondence-based
+(necessary, not sufficient); admission filtering rejects any candidate the
+solver cannot refute, so emitted distractors all carry named reasons.
+
+Batch 3 (2026-12-30): shared geometry precision. Hidden-line classification
+computes exact visible intervals per logical edge (affine half-plane/depth
+interval intersection per occluding triangle), replacing subdivision
+sampling; projected segments are canonicalized as an arrangement (split at
+crossings/T junctions/collinear overlaps, solid-wins interval subtraction,
+segmentation- and scale-invariant fingerprints, idempotent, no
+micro-segments). Topology no longer deletes shallow creases; display
+suppression exempts true silhouettes before applying the 32° crease
+threshold. Cylinders use ≥32 segments (chord deviation ≤0.5%r). Tolerances
+are scale-relative (`scale * 1e-7`).
 
 ## 16.3 Angle
 
@@ -903,7 +943,16 @@ Decision (2026-12-30): half-holes are supported with precise semantics — a
 punch may sit on a fold line / folded edge, so only a half-circle is punched
 while folded; unfolding mirror-completes it into a complete round hole. The
 final answer pattern contains complete holes only, never half-holes.
-Implementation is batch 4; until then punches stay at grid centers.
+Implemented in batch 4 (2026-12-30) together with partial folds (corner
+partial diagonals, extent-limited strip folds) and peel-back folds
+(top-layer-only reverse folds with layer-stack semantics). The solver
+reverse-unfolds a layer-token stack, so peel-back does not invent mirror
+holes; completed half-holes may sit between grid centers, always rendered
+as complete round holes in choices.
+
+Batch 2 (2026-12-30): the independent solver reverse-unfolds from the
+presented fold sequence + punch positions only (footprint-aware preimages,
+no fingerprint/answer fields); exactly one choice must match its hole set.
 
 ## 16.5 Cube Counting
 
@@ -915,7 +964,14 @@ sparse supported voxel coordinates + painted exposed faces
 
 Painting convention:
 
-> all exposed faces are painted except the bottom resting surface.
+> all exposed faces are painted except the bottom face of any cube, which
+> is never painted — grounded, stacked, or floating alike (Research §9.3).
+
+Batch 4 (2026-12-30): floating cubes (Research §9.2: held by a single side
+face, nothing beneath; edge/corner contact alone is not a connection) are
+generated at every band above d1, with single-cube ablation (add/remove,
+exact picture-signature criterion) extending the batch-1 column ablation so
+no hidden cube is non-essential.
 
 ## 16.6 Form Development
 
@@ -926,6 +982,19 @@ logical polyhedron + valid 2D net + face adjacency/orientation/chirality
 ```
 
 Do not determine foldability from rendered answer images.
+
+Batch 2 (2026-12-30): fold convention is **fold into the screen, printed
+side out** (interior on the unprinted side; the outward-fold mirror is
+rejected). The independent solver reconstructs foldability from net
+geometry + presented choice vertices only (face congruence with orientation,
+hinge gluing, closed oriented surface, chirality). Batch 4 (2026-12-30): face patterns (shaded, half/diagonal-shaded, stripes,
+dot, label) are defined in face-local anchor coordinates and rendered
+through the same local frame in net and choices; the solver judges pattern
+identity, orientation and chirality, so mirror / pattern-swap /
+pattern-orientation distractors are solver-refuted. Seven solid families
+(cube, triangular prism, square pyramid, trapezoidal prism, house prism,
+profile prism, concave composite) are produced from spanning-tree-sampled
+nets; deformation candidates are planarity-checked.
 
 ---
 
@@ -966,6 +1035,22 @@ Responsibilities:
 - printable exam rendering;
 - printable solutions.
 
+### Batch 6 semantics (2026-12-30)
+
+- Semantic dedup (`semantic-dedup.ts`): canonical keys normalized for
+  translation/rotation/scale (per-category; Aperture mirror = exact,
+  Cube/Form mirror = near), near-duplicate distances with exported
+  thresholds, invariant bucketing (not O(n^2)).
+- Cross-batch: `BatchConfig.existingQuestions` / CLI `--existing <path>`
+  seeds the detector + id guard; question ids embed seed+difficulty.
+- Batch accounting: candidates vs attempts ledgers, group rollback on
+  mid-group failure, `validateBatchConfig` schema validation, stats split
+  exact/near duplicate rejections.
+- Exam cover time/sections derive from the actual set (40s/question);
+  answer-card columns follow each question's choice count.
+- Readable goldens: `fixtures/readable-golden.json` (hand derivations);
+  provenance-unknown `test/golden/*.svg` removed.
+
 ### Grouped Cube Counting warning
 
 Cube generation may produce multiple questions for one shared figure.
@@ -1000,6 +1085,21 @@ Examples:
 - Form: profile/net complexity and distractor geometry.
 
 Weighted mixes should be converted to exact integer quotas.
+
+Batch 5: difficulty enters template parameters and distractor similarity
+bands in every category (`packages/pat-*/src/difficulty.ts` spec tables,
+`metadata.difficultyComponents` actuals, validator band-consistency checks,
+no silent fallback — bounded rejection or explicit recorded substitution).
+Angle gaps follow the Research Reference (d5 2.5–3.5°, never compress
+further; arm-length anti-correlation + full-circle rotation + stratum
+layering carry the difficulty). Cube scale rises toward a hard cap of 32 cubes (owner decision 2026-12-30,
+validator-asserted) with structural difficulty primary. Paper d5 distractor distance centres on 2 with real
+distance-1 options; Form deformation descends to 5–8% at d5; Aperture
+near-miss similarity bands replace maximin selection; TFE distractors match
+logical-line counts with a no-majority-value rule. Batch answer letters are
+balanced per 15-question block by rejection sampling (never option
+reordering), range quotas are near-uniform, and difficulty sequences are
+seed-shuffled; stats report letters, balance rejections and fallbacks.
 
 ---
 

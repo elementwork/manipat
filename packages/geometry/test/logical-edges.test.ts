@@ -73,14 +73,18 @@ describe("logical topology and TFE projection", () => {
   });
 
   it("keeps disjoint collinear runs and perpendicular junctions separate", () => {
+    // Batch 3 arrangement semantics: the T junction at (1,0) is an event
+    // point, so the horizontal run stays split there instead of merging
+    // across it; the disjoint run keeps its gap.
     expect(mergeCollinearSegments([
       { a: [0, 0], b: [1, 0] },
       { a: [1, 0], b: [2, 0] },
       { a: [1, 0], b: [1, 1] },
       { a: [3, 0], b: [4, 0] },
     ])).toEqual([
-      { a: [0, 0], b: [2, 0] },
+      { a: [0, 0], b: [1, 0] },
       { a: [1, 0], b: [1, 1] },
+      { a: [1, 0], b: [2, 0] },
       { a: [3, 0], b: [4, 0] },
     ]);
   });

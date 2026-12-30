@@ -19,6 +19,7 @@ import {
   readPersistedQuestions,
   renderExamHtml,
   serializeQuestion,
+  validateBatchConfig,
   type AnyPatQuestion,
   type BatchConfig,
   type BatchResult,
@@ -170,9 +171,20 @@ const progress = (result: BatchResult, quiet: boolean, json: boolean): void => {
   process.stdout.write("DAT PAT Generator\n\n");
   for (const type of PAT_CATEGORIES) {
     const count = result.stats.acceptedByCategory[type];
-    if (count !== undefined) process.stdout.write(`${type.padEnd(18)} ${count} accepted\n`);
+    if (count === undefined) continue;
+    const letters = result.stats.acceptedByCategoryAnswerLetter[type];
+    const answerDistribution = letters === undefined
+      ? ""
+      : `; answers ${Object.entries(letters).map(([letter, letterCount]) => `${letter}:${letterCount}`).join(" ")}`;
+    process.stdout.write(`${type.padEnd(18)} ${count} accepted${answerDistribution}\n`);
   }
-  process.stdout.write(`\n${result.stats.accepted} questions generated; ${Object.values(result.stats.rejected).reduce((a, b) => a + b, 0)} rejected\n`);
+  if (result.stats.difficultyFallbacks > 0) {
+    const transitions = Object.entries(result.stats.difficultyFallbackTransitions)
+      .map(([transition, count]) => `${transition} x${count}`)
+      .join(", ");
+    process.stdout.write(`Difficulty fallbacks: ${result.stats.difficultyFallbacks} (${transitions})\n`);
+  }
+  process.stdout.write(`\n${result.stats.accepted} questions accepted of ${result.stats.generated} generated candidates; ${result.stats.rejectedTotal} rejected (${result.stats.exactDuplicateRejected} exact duplicates, ${result.stats.nearDuplicateRejected} near duplicates, ${result.stats.validationRejected} validation, ${result.stats.groupRollbackRejected} group rollback); ${result.stats.failedAttempts}/${result.stats.attempts} attempts failed\n`);
 };
 
 const generateCommand = async (parsed: ParsedArguments): Promise<void> => {
@@ -236,13 +248,45 @@ const generateCommand = async (parsed: ParsedArguments): Promise<void> => {
   const rawDifficulty = flag(parsed, "difficulty") ?? String(config.difficulty ?? 3);
   const mixFlag = flag(parsed, "difficulty-mix");
   const difficulty = mixFlag === undefined ? difficultyRequest(rawDifficulty) : difficultyMix(mixFlag);
-  const engine = await createPatEngine();
+  // Cross-batch dedup (batch 6): --existing <path> (repeatable) loads a
+  // persisted batch directory / questions.jsonl / canonical exam HTML and
+  // seeds the semantic duplicate detector, so new questions never repeat
+  // or near-repeat bank questions.
+  const existingQuestions: AnyPatQuestion[] = [];
+  for (const existingPath of flagValues(parsed, "existing")) {
+    try {
+      existingQuestions.push(...await readPersistedQuestions(path.resolve(existingPath)));
+    } catch (error) {
+      throw new CliError(
+        `Could not read existing questions from ${existingPath}: ${error instanceof Error ? error.message : String(error)}`,
+        EXIT.config,
+      );
+    }
+  }
   const batchConfig: BatchConfig = {
     seed,
     categories,
     difficulty,
     ...(Object.keys(categoryDifficulties).length === 0 ? {} : { categoryDifficulty: categoryDifficulties }),
+    ...(existingQuestions.length === 0 ? {} : { existingQuestions }),
   };
+  // Same schema validation the batch engine applies, surfaced as a config
+  // error before any generation work (covers config-file values the flag
+  // parsers never see: empty/non-string seed, fractional counts, a
+  // difficulty override for a category that is not requested, …).
+  try {
+    validateBatchConfig(batchConfig);
+  } catch (error) {
+    if (error instanceof ConfigurationError) throw new CliError(error.message, EXIT.config);
+    throw error;
+  }
+  const timeLimitText = flag(parsed, "time-limit-minutes");
+  const timeLimitMinutes = timeLimitText === undefined ? undefined : Number(timeLimitText);
+  if (timeLimitMinutes !== undefined
+    && (!Number.isInteger(timeLimitMinutes) || timeLimitMinutes <= 0)) {
+    throw new CliError("--time-limit-minutes must be a positive integer", EXIT.arguments);
+  }
+  const engine = await createPatEngine();
   const workers = Number(flag(parsed, "workers") ?? 1);
   if (!Number.isInteger(workers) || workers < 1) {
     throw new CliError("--workers must be a positive integer", EXIT.arguments);
@@ -265,6 +309,7 @@ const generateCommand = async (parsed: ParsedArguments): Promise<void> => {
       requestedCategoryCounts: categories,
       acceptedCategoryCounts: result.stats.acceptedByCategory,
       difficultyDistribution: result.stats.acceptedByDifficulty,
+      ...(timeLimitMinutes === undefined ? {} : { timeLimitMinutes }),
       // --solutions none is the student-facing file: strip answers from the
       // embedded data/seed/artwork, not just from the printed pages.
       // key|full embed canonical questions so the file stays validatable.
@@ -309,7 +354,9 @@ const validateCommand = async (parsed: ParsedArguments): Promise<void> => {
     throw new CliError(error.message, EXIT.validation);
   }
   const engine = await createPatEngine();
-  const results = questions.map((question) => ({ id: question.id, ...engine.validate(question) }));
+  const results = await Promise.all(questions.map(async (question) => (
+    { id: question.id, ...await engine.validateAsync(question) }
+  )));
   const passed = results.every((result) => result.passed);
   process.stdout.write(`${canonicalStringify({ passed, questionCount: questions.length, results } as unknown as JsonValue)}\n`);
   if (!passed) throw new CliError("Validation failed", EXIT.validation);

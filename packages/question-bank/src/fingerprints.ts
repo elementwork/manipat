@@ -1,6 +1,17 @@
 import { fingerprint64 } from "@manipat/core";
 import type { AnyPatQuestion } from "./types.js";
 
+export * from "./semantic-dedup.js";
+
+/**
+ * Legacy exact-content fingerprint: template id + generator-internal
+ * fingerprint. It only catches byte-identical content (a 0.001 parameter
+ * change, a uniform scale, a rotated/mirrored presentation, or the same
+ * solid with a different net layout all hash differently), so duplicate
+ * detection should use `QuestionDuplicateDetector` / `questionSemanticKey`
+ * from semantic-dedup.ts. Kept for compatibility with stored data and
+ * existing uniqueness checks.
+ */
 export const questionContentFingerprint = (question: AnyPatQuestion): string => {
   const semanticKey = (() => {
     switch (question.type) {
@@ -15,22 +26,3 @@ export const questionContentFingerprint = (question: AnyPatQuestion): string => 
   })();
   return fingerprint64(`${question.type}:${semanticKey}`);
 };
-
-export class QuestionDuplicateDetector {
-  readonly #fingerprints = new Set<string>();
-
-  public constructor(existing: readonly AnyPatQuestion[] = []) {
-    existing.forEach((question) => this.#fingerprints.add(questionContentFingerprint(question)));
-  }
-
-  public accept(question: AnyPatQuestion): boolean {
-    const fingerprint = questionContentFingerprint(question);
-    if (this.#fingerprints.has(fingerprint)) return false;
-    this.#fingerprints.add(fingerprint);
-    return true;
-  }
-
-  public get size(): number {
-    return this.#fingerprints.size;
-  }
-}

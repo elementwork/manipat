@@ -1006,10 +1006,30 @@ rotated arbitrarily before entering and may enter from either direction, so
 in-plane rotation and mirror/inverse variants of the correct silhouette are
 equivalent correct openings. The correct aperture may be presented rotated;
 a rotated or mirrored copy of the correct silhouette must never be used as a
-distractor. Batch 2 implements the full equivalence check
+distractor. Batch 2 implemented the full equivalence check
 (`silhouetteEquivalent` with rotation + reflection over all 6 principal
-projections); batch 1 code must not hard-code the opposite assumption. This
-resolves the Research §3.1 vs §5.3 tension in favor of §3.1.
+projections). This resolves the Research §3.1 vs §5.3 tension in favor of
+§3.1.
+
+**Implemented solver semantics (batch 2, 2026-12-30).** The independent
+solver (`packages/pat-aperture/src/solver.ts`) sees only model parameters
+(template id + seed) and the choice silhouettes — never
+`targetFingerprint`/`correctChoiceIndex`. It rebuilds the object,
+recomputes all 6 principal projections, and reports per choice:
+*exact* (congruent to a principal projection under translation, arbitrary
+in-plane rotation and reflection; scale is part of identity) and
+*containing* (some principal projection fits inside the choice under the
+same motions). A larger-than-projection opening is not the exact aperture,
+but if the object physically fits through it, it is a second defensible
+answer, so a valid question has exactly one exact choice and exactly one
+containing choice, the same index. Containment is a true region test
+(vertices inside the union plus edge subdivision at boundary crossings),
+not vertex-only; the motion search is bounded candidate placement
+(edge-aligned rotations, centroid/bbox/vertex-contact translations), not a
+complete motion-planning proof. Non-principal insertion axes are out of
+scope. The synchronous validator without a solver result cannot detect a
+zero-solution question; `PatEngine.validateAsync` (used by CLI validate
+and batch generation) always runs the solver.
 
 Implement two modes explicitly.
 
@@ -1078,7 +1098,8 @@ Reject unless:
 
 - correct opening matches;
 - each distractor fails matching/containment, where matching is up to
-  rotation/mirror equivalence (§16.3 decision; full check lands in batch 2);
+  rotation/mirror equivalence (§16.3; implemented in batch 2 — the solver's
+  exact and containing sets must both be exactly the correct index);
 - no two choices are equivalent within tolerance;
 - silhouette is visually meaningful;
 - silhouette complexity is within configured range;
@@ -1162,31 +1183,43 @@ For each logical 3D edge:
 
 ## 17.4 Hidden-line classification
 
-Preferred robust algorithm:
+Implemented batch 3 (2026-12-30): exact visible intervals, no sampling.
+For each logical edge parameterized by `t in [0,1]`, every candidate
+occluding triangle contributes the exact `t` interval where the projected
+point lies inside the triangle (barycentric half-planes, affine in `t`) and
+the triangle depth is strictly in front of the edge depth (affine depth
+difference). The union of occluded intervals complements to the visible
+intervals, so an occluder narrower than any fixed subdivision still splits
+the edge at its true endpoints. Classification is exact up to a
+scale-relative tolerance (`tol = model scale * 1e-7`, matching Float32 mesh
+quantization); depth differences within `tol` (coplanar/adjacent faces) do
+not occlude. `subdivisions`/`visibilityRule` options remain for call-site
+compatibility and no longer affect correctness.
 
-1. subdivide each candidate edge adaptively;
-2. for each sample point, cast/view-test against faces along camera direction;
-3. determine whether another surface lies between camera and sample;
-4. split edges where visibility changes;
-5. mark resulting subsegments visible/hidden.
-
-Potential optimization:
-
-- rasterized depth buffer for initial classification;
-- exact geometric/ray tests around transitions.
-
-Implement correctness-first before optimization.
+Crease suppression order: the topology layer never deletes shallow edges
+(it only suppresses coplanar triangulation diagonals); the display layer
+first exempts true view silhouettes (adjacent face normals facing opposite
+sides of the view direction), then suppresses creases below
+`displayCreaseAngleDegrees` (default 32°). Curved surfaces are polygonized
+with at least 32 segments, bounding chord deviation by
+`r(1-cos(pi/32)) ≈ 0.48%r ≤ 0.5%r`; cylinder side silhouettes are retained.
 
 ## 17.5 Segment merge
 
-After projection:
+Implemented batch 3 (2026-12-30): canonical segment arrangement.
 
-- snap close endpoints;
-- merge overlapping collinear segments;
-- split at intersections;
-- resolve duplicates;
-- visible line wins over hidden duplicate where convention requires;
-- keep feature metadata lists.
+- split every segment at crossings, T junctions and collinear-overlap
+  endpoints, sharing snapped intersection points;
+- merge overlapping collinear coverage; pure degree-2 collinear split
+  points disappear, event points (crossings/branches) stay split;
+- solid-wins interval subtraction: hidden coverage under visible segments
+  (including piecewise coverage by several visible segments) is removed;
+- the same drawing under any segmentation yields the same visible/hidden
+  sets; canonicalization is idempotent and emits no micro-segments below
+  the scale-relative length floor;
+- view fingerprints are normalized by bounds centre/extent, so they are
+  translation- and scale-invariant; segment coordinates stay in model
+  units.
 
 ## 17.6 Canonical view representation
 
@@ -1216,6 +1249,29 @@ Prefer structural mutations:
 Every choice must pass uniqueness checks.
 
 ## 17.8 TFE validation
+
+**Implemented solver semantics (batch 2, 2026-12-30).** The independent
+solver (`packages/pat-view-recognition/src/solver.ts`) sees only presented
+information (given two views' segments, missing view, choice segments) —
+never `targetFingerprint`/`correctChoiceIndex`/mutation metadata. Each
+choice must be *proved* consistent or inconsistent with the given views:
+structure (frames), shared-axis extent alignment in absolute coordinates
+(top–front width X, front–end height Z, top–end depth Y), segment
+correspondence in both directions (every choice segment, and every given
+segment, must be explainable by a depth assignment whose projections are
+covered by the other views' segment unions, hidden lines included), and —
+when all three views are axis-aligned — an exact orthogonal-solid SAT
+check (`cell-sat.ts`) that a solid exists whose three views match the
+presented visible/hidden line semantics. The validator requires exactly
+one consistent choice, equal to the labelled answer, with every distractor
+carrying a named inconsistency reason. Boundaries: slanted/curved views
+get the correspondence checks only (necessary, not sufficient); SAT
+timeout/oversize returns unknown and counts as consistent (conservative:
+distractors are never admitted on unknown, and a resulting multi-solution
+fails validation); atomic intervals under 1 model unit do not constrain
+visible/hidden state. Distractor admission uses the solver, so emitted
+questions have provable uniqueness; seeds whose correct view carries a
+visibility-sampling artifact are rejected instead of emitted.
 
 Mandatory:
 
@@ -1298,16 +1354,22 @@ Avoid:
 
 Use minimum pairwise angular difference.
 
-Initial bands:
+Bands (batch 5, aligned to the Research Reference: real adjacent gaps are
+commonly ~3–5°, 2° is already harder-than-real hard mode; do not compress
+gaps further — difficulty comes from arm-length anti-correlation, full-circle
+rotation and angle-stratum layering instead):
 
 ```text
-easy:   >= 4°
-medium: 2–4°
-hard:   0.75–2°
-expert: < 0.75°
+band 1: 8–12°
+band 2: 5.5–8°
+band 3: 4–5.5°
+band 4: 3–4.35°
+band 5: 2.5–3.5°
 ```
 
-These are initial engineering bands and must later be calibrated against actual student response data.
+Every adjacent gap must land in band; the validator checks `gap-band`,
+arm-correlation band, rotation range and stratum allowance, and
+`metadata.difficultyComponents` records the actuals.
 
 ---
 
@@ -1392,6 +1454,20 @@ Reverse fold transformations in reverse order.
 Each punch image propagates through reflection history.
 
 Ground truth final pattern is computed exactly.
+
+**Implemented solver semantics (batch 2, 2026-12-30).** The independent
+solver (`packages/pat-paper-folding/src/solver.ts`) sees only the presented
+fold sequence and punch positions plus choice hole sets — never
+fingerprints/`correctChoiceIndex`/explanation. It derives each stage's
+paper footprint from the folds alone, then computes punch preimages in
+reverse fold order: a point's preimages are itself (stationary layer) and
+its mirror across the fold line (folded layer), each kept only where paper
+actually covers that stage — so a punch in a single-layer region does not
+invent mirrored holes. A punch exactly on a fold line mirrors to itself
+(one completed hole, the §19.4 half-hole semantics at point level; punch
+placement on fold lines lands in batch 4). The validator requires exactly
+one choice whose hole set equals the solver's, equal to the labelled
+answer; multi-solution, zero-solution and label mismatch all fail.
 
 ## 19.6 Distractors
 
@@ -1580,6 +1656,27 @@ Given a 2D net:
 4. compare folded logical polyhedron topology;
 5. verify face pattern orientation.
 
+**Implemented solver semantics and fold convention (batch 2, 2026-12-30).**
+The independent solver (`packages/pat-form-development/src/solver.ts`) sees
+only presented information (net geometry, choice presented vertices) —
+never `targetFingerprint`/`correctChoiceIndex`/the generator's polyhedron.
+**Fold convention: fold into the screen, printed side out** — the viewer
+sees the printed side of the net (x right, y down), the solid interior is
+on the unprinted side, and the mirror solid obtained by folding outward
+(printed side in) is rejected. A choice is foldable iff net faces can be
+assigned to ordered vertex rings of the choice such that face distance
+matrices match with orientation preserved, every hinge maps to one shared
+edge traversed in opposite directions, the result is a closed oriented
+surface (each edge twice, opposite directions; V−E+F=2; positive signed
+volume), and disjoint faces do not interpenetrate. The solver reports
+adjacency, opposite (anti-parallel normal) and nonadjacent face pairs.
+Pattern-free boundary: patterns are not solver input yet (batch 4), so
+choices differing only in pattern position/orientation are undecidable and
+the validator fails closed on patterned questions; achiral solids' mirrors
+genuinely fold and are judged foldable — mirror distractors therefore
+require patterns first, and generator admission filters any candidate the
+solver judges foldable.
+
 ## 21.5 Distractors
 
 Create subtle invalid options:
@@ -1594,6 +1691,9 @@ Create subtle invalid options:
 ## 21.6 Validator
 
 Correct answer must uniquely fold to intended target including face markings.
+Implemented (batch 2): exactly one choice foldable under §21.4, equal to the
+labelled answer, every distractor proved not foldable; rendered-choice
+uniqueness compares SVGs with title letters stripped.
 
 ---
 
@@ -1698,6 +1798,28 @@ Detect:
 - choices within a question that are effectively identical;
 - different seeds producing identical relevant views.
 
+Implemented (batch 6, 2026-12-30): semantic canonical keys with
+translation/rotation/scale normalization per category (Cube 24-rotation
+voxel canonical form + target; Aperture silhouette under
+translation/scale/rotation/mirror; Form solid+pattern independent of net
+layout and relabelling, chirality preserved; Paper fold/punch/hole sets
+under dihedral transforms; Angle sorted angle multiset; TFE given+missing
+segment sets under translation/scale), plus near-duplicate distances with
+per-category thresholds (`NEAR_DUPLICATE_THRESHOLDS` in
+`packages/question-bank/src/semantic-dedup.ts`). Mirror semantics: Aperture/
+Paper/Angle mirror is exact-equivalent; Cube/Form mirror is near (too
+similar for one paper, not semantically identical). The detector buckets
+by discrete invariants so queries are not O(n^2). Cross-batch dedup:
+`BatchConfig.existingQuestions` (CLI `--existing <path>`, repeatable) seeds
+the detector and the id-uniqueness guard. Question ids embed seed+difficulty
+so the same seed at different bands cannot collide. Batch accounting is
+two-ledger (candidates vs attempts, `generated === accepted +
+rejectedTotal`), group generation is transactional (mid-group failure rolls
+the whole group back), and `validateBatchConfig` rejects invalid configs
+before generation. Readable goldens with hand derivations live in
+`fixtures/readable-golden.json`; the unreferenced, provenance-unknown
+`test/golden/*.svg` files were removed in batch 6.
+
 ---
 
 # 24. Difficulty Model
@@ -1769,6 +1891,42 @@ Initial component sets:
 - distractor topology similarity.
 
 Later calibrate weights using response-time and correctness telemetry.
+
+### Batch 5 difficulty semantics (implemented)
+
+Difficulty enters template parameters and distractor generation, not only
+template-pool selection. Each category owns a spec table
+(`packages/pat-*/src/difficulty.ts`) shared by generator and validator;
+`metadata.difficultyComponents` records the band targets and measured
+actuals, and the validator recomputes actuals from the question and checks
+band consistency. There is no silent fallback: construction guarantees the
+band or bounded rejection sampling throws; any recorded fallback/distractor
+substitution is explicit in components and batch stats
+(`difficultyFallbacks`, transitions). D4 and D5 differ measurably in every
+category (e.g. Angle gap median and arm correlation, Paper distractor
+distance median, Form deformation %, Aperture distractor similarity, TFE
+perturbation % and cylinder rate, Cube count/hidden-essential means).
+
+Per-category knobs: Aperture single-parameter perturbation % and silhouette
+IoU similarity band tighten with band (near-miss selection, no maximin
+"least similar"); TFE distractor logical-line difference ∈ {−1,0,1} with a
+no-majority-value rule (width/height/line-count never appear exactly 3 times
+among 4 choices, so dimension distractors cannot be cracked by majority
+size); Paper distractor hole-set distance bands (d5 centred on distance 2
+with real distance-1 distractors) from folding-semantic error mutations;
+Form deformation % descends to 5–8% at d5 with a distractor-kind ladder and
+randomised (not always 0/1/2/3) view orientations; Angle gap bands per
+§18.4 with arm-length anti-correlation, full-circle rotation and stratum
+layering; Cube scale rises with band toward a hard cap of 32 cubes
+(owner decision 2026-12-30; validator asserts cubeCount <= 32, d5 median
+~24) with difficulty primarily in structure (hidden-essential, floating,
+depth), compact-block entry questions at d1.
+
+Batch generation balances answer letters within each consecutive 15-question
+block per category (4-choice: 4/4/4/3; 5-choice: 3 each) by quota-feasible
+rejection sampling — options are never reordered, preserving seed
+regeneration — and plans difficulty sequences with near-uniform range quotas
+and seed-shuffled order (range and mix), reported in generation stats.
 
 ---
 
@@ -2791,11 +2949,26 @@ Decisions already made (2026-12-30) — do not reopen without the user:
 ```text
 END view = right-side (camera at +X), FRONT camera at -Y looking toward +Y (§5.1)
 Aperture rotation/mirror variants of the correct silhouette are equivalent
-  correct openings, never distractors (§16.3; full equivalence check in batch 2)
+  correct openings, never distractors (§16.3; full equivalence check implemented in batch 2)
 Paper half-holes supported: punch may sit on a fold line/edge, half-circle
   while folded, mirror-completed to a complete round hole when unfolded;
-  final pattern never contains half-holes (§19.4; implementation in batch 4)
+  final pattern never contains half-holes (§19.4; implemented in batch 4,
+  with partial folds and peel-back layer-stack folds)
 ```
+
+Batch 4 question-type completion (implemented 2026-12-30): Form face
+patterns in face-local anchor coordinates with solver-judged identity/
+orientation/chirality, mirror/swap/orientation distractors, seven solid
+families, spanning-tree nets, planarity-checked deformations; TFE cylinder
+boss/through-hole, wedge and rounded-edge vocabulary with admission-filtered
+distractors; Paper partial folds, peel-back layer-stack folds and half-hole
+placement; Cube floating cubes per Research §9.2 (single side-face anchor,
+nothing beneath; edge/corner contact alone is not a connection) with the
+§9.3 bottom-face rule (never painted, grounded/stacked/floating) and
+single-cube picture-signature ablation; Aperture base+1-3-feature keyhole
+vocabulary, semantic near-miss distractors proven non-equivalent and
+non-containing, 6-direction entry including inversion, distractor quality
+floors. Difficulty-system rebuild remains batch 5.
 
 ## 36.3 No pixel-based correctness
 

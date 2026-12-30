@@ -3,8 +3,18 @@ import {
   createRandomSource,
   fingerprint64,
   type JsonValue,
+  type RandomSource,
   type Vec2,
 } from "@manipat/core";
+import {
+  ANGLE_DIFFICULTY_SPECS,
+  ANGLE_STRATUM_CENTER_RANGE,
+  angleStratumForMean,
+  armLengthCorrelation,
+  type AngleDifficultyBand,
+  type AngleDifficultySpec,
+  type AngleStratum,
+} from "./difficulty.js";
 import { ANGLE_ITEM_CENTERS, renderAnglePrompt } from "./render.js";
 import {
   isAngleChoiceSetIdentifiable,
@@ -14,15 +24,6 @@ import {
 } from "./solver.js";
 import type { AngleChoice, AngleItem, AngleQuestion } from "./types.js";
 import { validateAngleQuestion } from "./validator.js";
-
-/** Minimum adjacent separation in degrees for printable DAT-like material. */
-const MINIMUM_GAP: Readonly<Record<1 | 2 | 3 | 4 | 5, number>> = {
-  1: 9,
-  2: 6,
-  3: 4,
-  4: 3,
-  5: 2,
-};
 
 const endpoint = (vertex: Vec2, degrees: number, length: number): Vec2 => {
   const radians = degrees * Math.PI / 180;
@@ -47,7 +48,7 @@ const permutations = (values: readonly number[]): readonly (readonly number[])[]
  */
 const sampleDistractorOrders = (
   correctOrder: readonly number[],
-  random: ReturnType<typeof createRandomSource>,
+  random: RandomSource,
 ): readonly (readonly number[])[] => {
   const pool = permutations(correctOrder)
     .map((order) => ({ order, distance: kendallDistance(correctOrder, order) }))
@@ -71,42 +72,129 @@ const sampleDistractorOrders = (
   return random.fork("distractor-set").pick(admissible);
 };
 
+const sampleStratum = (
+  spec: AngleDifficultySpec,
+  random: RandomSource,
+): AngleStratum => {
+  const entries = Object.entries(spec.stratumWeights)
+    .filter(([, weight]) => weight > 0) as readonly (readonly [AngleStratum, number])[];
+  const total = entries.reduce((sum, [, weight]) => sum + weight, 0);
+  let draw = random.fork("angle-stratum").float(0, total);
+  for (const [stratum, weight] of entries) {
+    draw -= weight;
+    if (draw <= 0) return stratum;
+  }
+  return entries[entries.length - 1]![0];
+};
+
+interface RankedMeasure {
+  readonly angleDegrees: number;
+  /** 0 = smallest of the four, 3 = largest. */
+  readonly rank: number;
+}
+
+const clamp = (value: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, value));
+
+/**
+ * Draw ray lengths for the four measures. The systematic component
+ * gives smaller angles longer arms (absolute-measure term plus
+ * within-question rank term; see difficulty.ts), with uniform noise
+ * and a per-item asymmetry between the two rays on top. Only the
+ * noise is redrawn (bounded attempts) until the per-question
+ * arm-length correlation satisfies the band cap; exhausting the
+ * attempts throws instead of silently emitting an easier question.
+ * At band 4/5 the cap is met on the first draw in the large majority
+ * of questions, so the conditioning bias is small.
+ */
+const MAX_ARM_ATTEMPTS = 64;
+
+const sampleRayLengths = (
+  measures: readonly RankedMeasure[],
+  spec: AngleDifficultySpec,
+  random: RandomSource,
+): {
+  readonly rayLengths: readonly (readonly [number, number])[];
+  readonly attempts: number;
+} => {
+  const [minRay, maxRay] = spec.rayLengthRange;
+  for (let attempt = 0; attempt < MAX_ARM_ATTEMPTS; attempt += 1) {
+    const rayLengths = measures.map(({ angleDegrees, rank }, index) => {
+      const itemRandom = random.fork(`arm-${attempt}-${index}`);
+      const systematic = 37
+        - spec.armAbsoluteSpan * (angleDegrees - 85) / 160
+        - spec.armRankSpan * (rank - 1.5) / 3;
+      const meanArm = clamp(
+        systematic + itemRandom.float(-spec.armNoiseHalfWidth, spec.armNoiseHalfWidth),
+        minRay + 2,
+        maxRay - 1,
+      );
+      const asymmetry = itemRandom.float(-4, 4);
+      return [
+        clamp(meanArm + asymmetry, minRay, maxRay),
+        clamp(meanArm - asymmetry, minRay, maxRay),
+      ] as const;
+    });
+    const correlation = armLengthCorrelation(measures.map(({ angleDegrees }, index) => ({
+      angleDegrees,
+      rayLengths: rayLengths[index]!,
+    })));
+    if (correlation <= spec.armCorrelationCap) {
+      return { rayLengths, attempts: attempt + 1 };
+    }
+  }
+  throw new Error("Could not sample arm lengths inside the difficulty band");
+};
+
 export const generateAngleQuestion = (
   seed: string,
-  difficulty: 1 | 2 | 3 | 4 | 5 = 3,
+  difficulty: AngleDifficultyBand = 3,
 ): AngleQuestion => {
   const random = createRandomSource(seed);
-  const minimumGap = MINIMUM_GAP[difficulty];
-  // Independent adjacent gaps avoid the artificial arithmetic-progression cue.
+  const spec = ANGLE_DIFFICULTY_SPECS[difficulty];
+  // Every adjacent gap is sampled inside the band range (independent
+  // draws, so no arithmetic-progression cue); the band floor is a hard
+  // floor — difficulty never comes from compressing gaps below it.
   const gapRandom = random.fork("angle-gaps");
-  const gaps = Array.from({ length: 3 }, () => minimumGap * gapRandom.float(1, 1.45));
+  const gaps = Array.from({ length: 3 }, () =>
+    gapRandom.float(spec.gapBandDeg[0], spec.gapBandDeg[1]));
   const totalSpread = gaps.reduce((sum, value) => sum + value, 0);
-  const start = random.fork("angles-start").float(24, Math.max(25, 118 - totalSpread));
-  const measures = [
-    start,
-    start + gaps[0]!,
-    start + gaps[0]! + gaps[1]!,
-    start + totalSpread,
+  // The cluster centre is sampled inside the chosen stratum's range;
+  // centre ranges are wide enough that the whole cluster stays inside
+  // (roughly) 8-165 degrees at every band without clamping.
+  const stratum = sampleStratum(spec, random);
+  const centerRange = ANGLE_STRATUM_CENTER_RANGE[stratum];
+  const center = random.fork("angles-center").float(centerRange[0], centerRange[1]);
+  const start = center - totalSpread / 2;
+  const rankedMeasures: readonly RankedMeasure[] = [
+    { angleDegrees: start, rank: 0 },
+    { angleDegrees: start + gaps[0]!, rank: 1 },
+    { angleDegrees: start + gaps[0]! + gaps[1]!, rank: 2 },
+    { angleDegrees: start + totalSpread, rank: 3 },
   ];
-  const shuffledMeasures = random.fork("item-order").shuffle(measures);
-  const items: AngleItem[] = shuffledMeasures.map((angleDegrees, index) => {
+  const shuffledMeasures = random.fork("item-order").shuffle(rankedMeasures);
+  const { rayLengths, attempts: armSamplingAttempts } =
+    sampleRayLengths(shuffledMeasures, spec, random);
+  const items: AngleItem[] = shuffledMeasures.map(({ angleDegrees }, index) => {
     const itemRandom = random.fork(`item-${index}`);
     // Vertices use the render layout's cell centres so the stored geometry is
     // exactly what is drawn (see render.ts for the isolation guarantee).
     const vertex = ANGLE_ITEM_CENTERS[index] ?? ANGLE_ITEM_CENTERS[0]!;
-    const rotationDegrees = itemRandom.float(195, 325);
-    const rayLengths: readonly [number, number] = [
-      itemRandom.float(28, 48),
-      itemRandom.float(28, 48),
-    ];
+    // Full-circle rotation at every band; the layout's cell clearance
+    // keeps every rotation isolated (ray cap 48, cell half-width 54).
+    const rotationDegrees = itemRandom.float(
+      spec.rotationRangeDeg[0],
+      spec.rotationRangeDeg[1],
+    );
+    const lengths = rayLengths[index]!;
     return {
       id: index + 1,
       vertex,
-      rayA: endpoint(vertex, rotationDegrees, rayLengths[0]),
-      rayB: endpoint(vertex, rotationDegrees + angleDegrees, rayLengths[1]),
+      rayA: endpoint(vertex, rotationDegrees, lengths[0]),
+      rayB: endpoint(vertex, rotationDegrees + angleDegrees, lengths[1]),
       angleDegrees,
       rotationDegrees,
-      rayLengths,
+      rayLengths: lengths,
     };
   });
   const correctOrder = rankAngles(items);
@@ -118,14 +206,40 @@ export const generateAngleQuestion = (
   const correctChoiceIndex = choices.findIndex(({ order }) =>
     order.every((id, index) => id === correctOrder[index]));
   const itemFingerprint = fingerprint64(canonicalStringify(items as unknown as JsonValue));
-  const actualMinimumGap = Math.min(...gaps);
+  const sortedMeasures = rankedMeasures.map(({ angleDegrees }) => angleDegrees);
+  const meanAngleDegrees =
+    sortedMeasures.reduce((sum, value) => sum + value, 0) / sortedMeasures.length;
+  const actualStratum = angleStratumForMean(meanAngleDegrees);
+  const minimumGapDegrees = Math.min(...gaps);
+  const medianGapDegrees = [...gaps].sort((a, b) => a - b)[1]!;
+  const correlationActual = armLengthCorrelation(items);
+  const obtuseFraction =
+    sortedMeasures.filter((angle) => angle > 90).length / sortedMeasures.length;
+  const difficultyComponents = {
+    band: difficulty,
+    gapBandDeg: [...spec.gapBandDeg],
+    gapsDeg: [...gaps],
+    minimumGapDegrees,
+    medianGapDegrees,
+    armLengthCorrelationTarget: spec.armLengthCorrelationTarget,
+    armLengthCorrelationActual: correlationActual,
+    armCorrelationCap: spec.armCorrelationCap,
+    rotationRangeDeg: [...spec.rotationRangeDeg],
+    angleStratum: actualStratum,
+    angleRangeDeg: [sortedMeasures[0]!, sortedMeasures[3]!],
+    meanAngleDegrees,
+    obtuseFraction,
+    armSamplingAttempts,
+    // Construction guarantees the band; nothing is ever downgraded.
+    downgradedFrom: null,
+  };
   const base: AngleQuestion = {
-    id: `angle-${itemFingerprint}`,
+    id: `angle-${fingerprint64(`${seed}:${difficulty}:${itemFingerprint}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
     engineVersion: "0.1.0",
     type: "angle",
     seed,
-    templateId: "angle-ranking-v2",
-    templateVersion: 2,
+    templateId: "angle-ranking-v3",
+    templateVersion: 3,
     prompt: { items, svg: renderAnglePrompt(items) },
     choices,
     correctChoiceIndex,
@@ -135,14 +249,20 @@ export const generateAngleQuestion = (
       orderSmallestToLargest: correctOrder,
     },
     difficulty: {
-      raw: 1 / actualMinimumGap,
-      normalized: Math.min(1, 1 / actualMinimumGap),
+      raw: 1 / medianGapDegrees,
+      normalized: difficulty / 5,
       band: difficulty,
-      components: { minimumGapDegrees: actualMinimumGap },
+      components: {
+        minimumGapDegrees,
+        medianGapDegrees,
+        armLengthCorrelationActual: correlationActual,
+        meanAngleDegrees,
+        obtuseFraction,
+      },
     },
     validation: { passed: false, checks: [] },
     fingerprints: { items: itemFingerprint },
-    metadata: { minimumGapDegrees: actualMinimumGap },
+    metadata: { minimumGapDegrees, difficultyComponents },
   };
   const validation = validateAngleQuestion(base);
   if (!validation.passed) throw new Error("Generated angle question failed validation");

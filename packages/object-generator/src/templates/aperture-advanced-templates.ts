@@ -44,6 +44,11 @@ const translatedCube = (
   return kernel.translate(cube, translation);
 };
 
+/**
+ * Curved surfaces use 32 circular segments (batch 3): the chord (sagitta)
+ * deviation from the true circle is r(1 - cos(pi/32)) ≈ 0.48% of r, within
+ * the 0.5% of r bound, so silhouettes and hole outlines stay true to scale.
+ */
 const translatedCylinder = (
   kernel: GeometryKernel,
   height: number,
@@ -51,7 +56,7 @@ const translatedCylinder = (
   radiusHigh: number,
   translation: Vec3,
   rotation: Vec3 = [0, 0, 0],
-  segments = 16,
+  segments = 32,
 ): SolidHandle => {
   using cylinder = kernel.cylinder(height, radiusLow, radiusHigh, segments, true);
   if (rotation[0] === 0 && rotation[1] === 0 && rotation[2] === 0) {
@@ -87,7 +92,7 @@ const roundedRecessSlab = (context: TemplateContext): GeneratedSolid => {
   using base = kernel.cube(body, true);
   using step = translatedCube(kernel, stepCut, stepOffset);
   using onceCut = kernel.difference(base, step);
-  using round = translatedCylinder(kernel, body[1] + 16, radius, radius, roundOffset, [90, 0, 0], 20);
+  using round = translatedCylinder(kernel, body[1] + 16, radius, radius, roundOffset, [90, 0, 0], 32);
   using twiceCut = kernel.difference(onceCut, round);
   using raisedLip = translatedCube(kernel, lip, lipOffset);
   return result(context, "A19-rounded-recess-slab", [
@@ -115,9 +120,9 @@ const compoundCylinderTower = (context: TemplateContext): GeneratedSolid => {
   const notch: Vec3 = [dimension(random.float(8, 12)), dimension(random.float(20, 28)), dimension(random.float(12, 17))];
   const notchOffset: Vec3 = [spineOffset[0] - spine[0] / 2 + notch[0] / 2 - 1, spineOffset[1], spineOffset[2] + dimension(random.float(6, 12))];
 
-  using lower = translatedCylinder(kernel, lowerHeight, lowerRadius, lowerRadius, lowerOffset, [0, 0, 0], 20);
-  using column = translatedCylinder(kernel, columnHeight, columnRadius, columnRadius, columnOffset, [0, 0, 0], 20);
-  using upper = translatedCylinder(kernel, upperHeight, upperRadius, upperRadius, upperOffset, [0, 0, 0], 20);
+  using lower = translatedCylinder(kernel, lowerHeight, lowerRadius, lowerRadius, lowerOffset, [0, 0, 0], 32);
+  using column = translatedCylinder(kernel, columnHeight, columnRadius, columnRadius, columnOffset, [0, 0, 0], 32);
+  using upper = translatedCylinder(kernel, upperHeight, upperRadius, upperRadius, upperOffset, [0, 0, 0], 32);
   using spineSolid = translatedCube(kernel, spine, spineOffset);
   using joined = kernel.union([lower, column, upper, spineSolid]);
   using cut = translatedCube(kernel, notch, notchOffset);
@@ -210,7 +215,7 @@ const archBridgeRecess = (context: TemplateContext): GeneratedSolid => {
   using base = kernel.cube(body, true);
   using door = translatedCube(kernel, opening, openingOffset);
   using onceCut = kernel.difference(base, door);
-  using arch = translatedCylinder(kernel, body[1] + 12, archRadius, archRadius, archOffset, [90, 0, 0], 20);
+  using arch = translatedCylinder(kernel, body[1] + 12, archRadius, archRadius, archOffset, [90, 0, 0], 32);
   using twiceCut = kernel.difference(onceCut, arch);
   using capSolid = translatedCube(kernel, cap, capOffset);
   using joined = kernel.union([twiceCut, capSolid]);
@@ -307,10 +312,10 @@ const mixedPrismCylinder = (context: TemplateContext): GeneratedSolid => {
   const stepOffset: Vec3 = [dimension(random.float(-12, -5)), dimension(random.float(8, 14)), height / 2 + step[2] / 2 - 2];
 
   using base = extruded(kernel, profile, height);
-  using boss = translatedCylinder(kernel, bossHeight, bossRadius, bossRadius * dimension(random.float(0.72, 0.9)), bossOffset, [0, 0, 0], 16);
+  using boss = translatedCylinder(kernel, bossHeight, bossRadius, bossRadius * dimension(random.float(0.72, 0.9)), bossOffset, [0, 0, 0], 32);
   using upperStep = translatedCube(kernel, step, stepOffset);
   using joined = kernel.union([base, boss, upperStep]);
-  using bite = translatedCylinder(kernel, depth + 16, biteRadius, biteRadius, biteOffset, [90, 0, 0], 18);
+  using bite = translatedCylinder(kernel, depth + 16, biteRadius, biteRadius, biteOffset, [90, 0, 0], 32);
   return result(context, "A26-mixed-prism-cylinder", [
     operation("body", "extrude", "faceted-body", [], { polygon: profile, height }),
     operation("boss", "union", "tapered-circular-boss", ["body"], { radius: bossRadius, height: bossHeight, offset: bossOffset }),
