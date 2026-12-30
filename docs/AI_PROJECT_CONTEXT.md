@@ -1091,8 +1091,9 @@ bands in every category (`packages/pat-*/src/difficulty.ts` spec tables,
 `metadata.difficultyComponents` actuals, validator band-consistency checks,
 no silent fallback — bounded rejection or explicit recorded substitution).
 Angle gaps follow the Research Reference (d5 2.5–3.5°, never compress
-further; arm-length anti-correlation + full-circle rotation + stratum
-layering carry the difficulty). Cube scale rises toward a hard cap of 32 cubes (owner decision 2026-12-30,
+further; full-circle rotation + stratum layering carry the
+difficulty, arm lengths independent of measure — anti-correlation
+was a learnable signal and was removed). Cube scale rises toward a hard cap of 32 cubes (owner decision 2026-12-30,
 validator-asserted) with structural difficulty primary. Paper d5 distractor distance centres on 2 with real
 distance-1 options; Form deformation descends to 5–8% at d5; Aperture
 near-miss similarity bands replace maximin selection; TFE distractors match

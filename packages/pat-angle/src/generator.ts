@@ -97,15 +97,13 @@ const clamp = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value));
 
 /**
- * Draw ray lengths for the four measures. The systematic component
- * gives smaller angles longer arms (absolute-measure term plus
- * within-question rank term; see difficulty.ts), with uniform noise
- * and a per-item asymmetry between the two rays on top. Only the
- * noise is redrawn (bounded attempts) until the per-question
- * arm-length correlation satisfies the band cap; exhausting the
- * attempts throws instead of silently emitting an easier question.
- * At band 4/5 the cap is met on the first draw in the large majority
- * of questions, so the conditioning bias is small.
+ * Draw ray lengths for the four measures, independently of measure
+ * and rank (see difficulty.ts: any systematic arm component or
+ * correlation-cap conditioning is a learnable answer signal).
+ * Uniform noise around a fixed centre plus a per-item asymmetry
+ * between the two rays. The bounded redraw loop is retained as a
+ * guard on the spec cap; with cap 1 it always accepts the first
+ * draw, so no conditioning bias is introduced.
  */
 const MAX_ARM_ATTEMPTS = 64;
 

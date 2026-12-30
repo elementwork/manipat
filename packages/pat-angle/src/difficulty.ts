@@ -54,35 +54,37 @@ export interface AngleDifficultySpec {
   /**
    * Design target for the pooled Pearson correlation between an item's
    * measure and its mean ray length, across many questions of the
-   * band. Longer arms make an angle look bigger (Research §3.3), so a
-   * negative correlation (small angles drawn with long arms) is the
-   * misleading direction; it strengthens with band and is absent at
-   * band 1.
+   * band. Zero at every band: arm lengths are drawn independently of
+   * measure (Research §3.3). A systematic anti-correlation (small
+   * angles drawn with long arms) was tried as a difficulty knob and
+   * removed — it is a learnable signal (at band 5 the longest arm
+   * marked the smallest angle in 61% of questions vs 25% by chance),
+   * so it made hard questions easier for a trained candidate, not
+   * harder. Independent arms still mislead by chance on individual
+   * questions, which is the real-exam behaviour.
    */
   readonly armLengthCorrelationTarget: number;
   /**
-   * Per-question ceiling on that correlation (four items). The
-   * generator redraws arm lengths until the question satisfies it and
-   * the validator re-checks it, so a band-4/5 question can never
-   * accidentally carry the helpful (positive) arm cue. Band 1 has no
-   * constraint (cap 1): arms are independent of measure there.
+   * Per-question ceiling on that correlation (four items). Cap 1 at
+   * every band = no conditioning. Conditioning on any cap below 1
+   * itself manufactures a reverse signal (rejecting positively
+   * correlated draws biases the survivors negative: a cap of 0 makes
+   * the longest arm mark the smallest angle ~47% of the time), so
+   * the only cap compatible with independence is no cap. The field
+   * is retained so recorded difficultyComponents stay explicit.
    */
   readonly armCorrelationCap: number;
   /**
-   * Total mean-arm-length change across the full measure range: the
-   * systematic arm component is
-   * `-armAbsoluteSpan * (angleDegrees - 85) / 160`, so small angles
-   * systematically get longer arms than large ones. This is what
-   * makes the pooled correlation negative despite clusters living in
-   * different strata.
+   * Total mean-arm-length change across the full measure range.
+   * Zero at every band (see armLengthCorrelationTarget): no
+   * systematic arm component. Retained as an explicit spec field so
+   * a future non-zero value would be a deliberate, reviewed change.
    */
   readonly armAbsoluteSpan: number;
   /**
    * Total mean-arm-length change from the smallest to the largest
-   * angle within one question (`-armRankSpan * (rank - 1.5) / 3`):
-   * the within-question perceptual bias. Kept well below the noise
-   * width so arm length alone never deterministically ranks the
-   * angles — it biases, it does not encode the answer.
+   * angle within one question. Zero at every band: within a question
+   * arm length carries no rank information beyond chance.
    */
   readonly armRankSpan: number;
   /** Half-width of the uniform noise added to each mean arm length. */
@@ -96,15 +98,16 @@ export interface AngleDifficultySpec {
    * enter at band 3 and grow through bands 4-5; the obtuse share
    * (obtuse + large-obtuse) rises monotonically
    * 0.15 / 0.25 / 0.35 / 0.40 / 0.55, one of the measurable
-   * band-4-vs-5 differences alongside gap median and arm correlation.
+   * band-4-vs-5 differences alongside gap median.
    */
   readonly stratumWeights: Readonly<Record<AngleStratum, number>>;
 }
 
 /**
- * Batch-5 difficulty contract for angle discrimination. Difficulty is
- * the combination of gap band, arm-length anti-correlation, full-circle
- * rotation, and angle stratum — not gap compression alone. The
+ * Difficulty contract for angle discrimination. Difficulty is the
+ * combination of gap band, full-circle rotation, and angle stratum
+ * — not gap compression alone, and never arm-length signalling:
+ * arms are independent of measure at every band. The
  * generator constructs every component inside its band (redrawing only
  * arm noise, bounded, then throwing: there is no silent downgrade to
  * an easier band), records them in `metadata.difficultyComponents`,
@@ -129,10 +132,10 @@ export const ANGLE_DIFFICULTY_SPECS: Readonly<
   },
   2: {
     gapBandDeg: [5.5, 8],
-    armLengthCorrelationTarget: -0.18,
-    armCorrelationCap: 0.6,
-    armAbsoluteSpan: 3,
-    armRankSpan: 2,
+    armLengthCorrelationTarget: 0,
+    armCorrelationCap: 1,
+    armAbsoluteSpan: 0,
+    armRankSpan: 0,
     armNoiseHalfWidth: 8,
     rayLengthRange: [25, 48],
     rotationRangeDeg: [0, 360],
@@ -142,10 +145,10 @@ export const ANGLE_DIFFICULTY_SPECS: Readonly<
   },
   3: {
     gapBandDeg: [4, 5.5],
-    armLengthCorrelationTarget: -0.35,
-    armCorrelationCap: 0.35,
-    armAbsoluteSpan: 6,
-    armRankSpan: 3.5,
+    armLengthCorrelationTarget: 0,
+    armCorrelationCap: 1,
+    armAbsoluteSpan: 0,
+    armRankSpan: 0,
     armNoiseHalfWidth: 7,
     rayLengthRange: [25, 48],
     rotationRangeDeg: [0, 360],
@@ -155,10 +158,10 @@ export const ANGLE_DIFFICULTY_SPECS: Readonly<
   },
   4: {
     gapBandDeg: [3, 4.35],
-    armLengthCorrelationTarget: -0.53,
-    armCorrelationCap: 0.1,
-    armAbsoluteSpan: 9,
-    armRankSpan: 5,
+    armLengthCorrelationTarget: 0,
+    armCorrelationCap: 1,
+    armAbsoluteSpan: 0,
+    armRankSpan: 0,
     armNoiseHalfWidth: 5.5,
     rayLengthRange: [25, 48],
     rotationRangeDeg: [0, 360],
@@ -168,10 +171,10 @@ export const ANGLE_DIFFICULTY_SPECS: Readonly<
   },
   5: {
     gapBandDeg: [2.5, 3.5],
-    armLengthCorrelationTarget: -0.62,
-    armCorrelationCap: -0.1,
-    armAbsoluteSpan: 11,
-    armRankSpan: 5.5,
+    armLengthCorrelationTarget: 0,
+    armCorrelationCap: 1,
+    armAbsoluteSpan: 0,
+    armRankSpan: 0,
     armNoiseHalfWidth: 6,
     rayLengthRange: [25, 48],
     rotationRangeDeg: [0, 360],

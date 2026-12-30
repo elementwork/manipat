@@ -187,6 +187,32 @@ const progress = (result: BatchResult, quiet: boolean, json: boolean): void => {
   process.stdout.write(`\n${result.stats.accepted} questions accepted of ${result.stats.generated} generated candidates; ${result.stats.rejectedTotal} rejected (${result.stats.exactDuplicateRejected} exact duplicates, ${result.stats.nearDuplicateRejected} near duplicates, ${result.stats.validationRejected} validation, ${result.stats.groupRollbackRejected} group rollback); ${result.stats.failedAttempts}/${result.stats.attempts} attempts failed\n`);
 };
 
+/**
+ * Default output path when neither --output nor config.output is
+ * given. Never contains the seed: a --solutions none file is the
+ * student-facing artifact, and a seed in its filename would let
+ * anyone regenerate the full answer key (seed + difficulty is the
+ * whole recipe). The same seed-free default is used for key/full
+ * for uniformity — those files embed the seed in their canonical
+ * data anyway, so the filename adds nothing. Existing files are
+ * never overwritten by the default: exam.html, exam-2.html, ...
+ * An explicit --output/config.output is used verbatim, as before.
+ */
+const defaultOutputPath = async (): Promise<string> => {
+  const directory = path.resolve("output");
+  for (let suffix = 1; ; suffix += 1) {
+    const candidate = path.join(
+      directory,
+      suffix === 1 ? "exam.html" : `exam-${suffix}.html`,
+    );
+    try {
+      await access(candidate);
+    } catch {
+      return candidate;
+    }
+  }
+};
+
 const generateCommand = async (parsed: ParsedArguments): Promise<void> => {
   const config = await readConfig(flag(parsed, "config"));
   const offline = hasFlag(parsed, "offline") || config.offline === true;
@@ -294,7 +320,10 @@ const generateCommand = async (parsed: ParsedArguments): Promise<void> => {
   const result = workers === 1
     ? await generateBatch(engine, batchConfig)
     : await generateBatchWithWorkers(batchConfig, workers);
-  const output = path.resolve(flag(parsed, "output") ?? config.output ?? path.join("output", `${seed}.html`));
+  const explicitOutput = flag(parsed, "output") ?? config.output;
+  const output = explicitOutput === undefined
+    ? await defaultOutputPath()
+    : path.resolve(explicitOutput);
   if (!output.toLowerCase().endsWith(".html")) {
     throw new CliError("Standalone generation output must be an .html file", EXIT.arguments);
   }
