@@ -2888,8 +2888,23 @@ Aperture rotation/mirror variants of the correct silhouette are equivalent
   correct openings, never distractors (§16.3; full equivalence check implemented in batch 2)
 Paper half-holes supported: punch may sit on a fold line/edge, half-circle
   while folded, mirror-completed to a complete round hole when unfolded;
-  final pattern never contains half-holes (§19.4; implementation in batch 4)
+  final pattern never contains half-holes (§19.4; implemented in batch 4,
+  with partial folds and peel-back layer-stack folds)
 ```
+
+Batch 4 question-type completion (implemented 2026-12-30): Form face
+patterns in face-local anchor coordinates with solver-judged identity/
+orientation/chirality, mirror/swap/orientation distractors, seven solid
+families, spanning-tree nets, planarity-checked deformations; TFE cylinder
+boss/through-hole, wedge and rounded-edge vocabulary with admission-filtered
+distractors; Paper partial folds, peel-back layer-stack folds and half-hole
+placement; Cube floating cubes per Research §9.2 (single side-face anchor,
+nothing beneath; edge/corner contact alone is not a connection) with the
+§9.3 bottom-face rule (never painted, grounded/stacked/floating) and
+single-cube picture-signature ablation; Aperture base+1-3-feature keyhole
+vocabulary, semantic near-miss distractors proven non-equivalent and
+non-containing, 6-direction entry including inversion, distractor quality
+floors. Difficulty-system rebuild remains batch 5.
 
 ## 36.3 No pixel-based correctness
 

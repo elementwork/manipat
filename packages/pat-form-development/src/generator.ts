@@ -8,24 +8,62 @@ import {
   type Vec3,
 } from "@manipat/core";
 import { buildFaceAdjacency } from "./adjacency.js";
-import { createNetWithStyle } from "./nets.js";
-import { createHousePrism, createProfilePrism, createTrapezoidalPrism } from "./polyhedra.js";
+import { createSpanningTreeNet } from "./nets.js";
+import {
+  buildPresentedFaces,
+  facesArePlanar,
+  faceInradius,
+  faceOutwardNormal,
+  orientPolyhedronFaces,
+  patternForVertexOrder,
+  patternsRecord,
+  type FacePatternSpec,
+  type FacePatternSpecs,
+} from "./patterns.js";
+import {
+  createConcaveCompositePrism,
+  createCube,
+  createHousePrism,
+  createProfilePrism,
+  createSquarePyramid,
+  createTrapezoidalPrism,
+  createTriangularPrism,
+} from "./polyhedra.js";
 import {
   FORM_DISPLAY_SCALE,
+  choiceVisibleFaces,
+  polygonIntersectionArea,
   renderFoldedChoice,
   renderNet,
   sharedFormViewBoxes,
 } from "./render.js";
 import { createNetFoldSolver } from "./solver.js";
 import type {
+  FacePatternKind,
   FormDevelopmentChoice,
   FormDevelopmentQuestion,
   LogicalPolyhedron,
+  PresentedFace,
 } from "./types.js";
 import { validateFormDevelopmentQuestion } from "./validator.js";
 
 const VIEW_TURNS: readonly (0 | 1 | 2 | 3)[] = [0, 1, 2, 3];
 const dimension = (value: number): number => Math.round(value * 1000) / 1000;
+
+export type FormSolidFamily =
+  | "cube"
+  | "triangular-prism"
+  | "square-pyramid"
+  | "trapezoidal-prism"
+  | "house-prism"
+  | "profile-prism"
+  | "concave-composite";
+
+export type FormDistractorKind =
+  | "mirror"
+  | "pattern-swap"
+  | "pattern-orientation"
+  | "geometry-deformation";
 
 const createChamferedProfilePrism = (random: RandomSource): LogicalPolyhedron => {
   const width = dimension(random.fork("width").float(2.5, 3.2));
@@ -78,11 +116,6 @@ const createClippedRoofPrism = (random: RandomSource): LogicalPolyhedron => {
   const halfH = height / 2;
   const lowerClip = dimension(random.fork("lower-clip").float(0.16, 0.28));
   const peakX = dimension(random.fork("peak-x").float(-0.18, 0.16)) * width;
-  // Keep this profile convex. The previous inset roof shoulders created two
-  // re-entrant corners; those produced a valid concave prism but no clean
-  // non-overlapping one-piece strip unfolding for some continuous parameters.
-  // Six irregular profile edges still yield an 8-face hard PAT solid while
-  // preserving the clipped base, asymmetric peak, and sloped roof grammar.
   const profile: readonly Vec2[] = [
     [-halfW + lowerClip, -halfH],
     [halfW - lowerClip * 0.8, -halfH],
@@ -94,48 +127,223 @@ const createClippedRoofPrism = (random: RandomSource): LogicalPolyhedron => {
   return createProfilePrism({ id: "profile-clipped-roof", profile, depth });
 };
 
-const createFoundationPolyhedron = (random: RandomSource): LogicalPolyhedron => {
-  const family = random.fork("foundation-family").pick(["trapezoid", "house"] as const);
-  if (family === "trapezoid") {
-    const bottomWidth = dimension(random.fork("bottom-width").float(2.4, 3.2));
-    const topWidth = dimension(random.fork("top-width").float(1.15, bottomWidth - 0.55));
-    return createTrapezoidalPrism({
-      bottomWidth,
-      topWidth,
-      height: dimension(random.fork("height").float(1.45, 2.35)),
-      depth: dimension(random.fork("depth").float(1.55, 2.55)),
-    });
+interface FamilySolid {
+  readonly family: FormSolidFamily;
+  readonly polyhedron: LogicalPolyhedron;
+}
+
+const createFamilySolid = (
+  family: FormSolidFamily,
+  random: RandomSource,
+): LogicalPolyhedron => {
+  switch (family) {
+    case "cube": {
+      // Half of cube-family items are true cubes (all faces congruent, so
+      // only the markings and adjacency can be judged); the rest are
+      // near-cube boxes with distinct dimensions.
+      if (random.fork("true-cube").chance(0.5)) {
+        const side = dimension(random.fork("side").float(1.95, 2.35));
+        return createCube({ width: side, depth: side, height: side });
+      }
+      return createCube({
+        width: dimension(random.fork("width").float(1.85, 2.6)),
+        depth: dimension(random.fork("depth").float(1.85, 2.6)),
+        height: dimension(random.fork("height").float(1.85, 2.6)),
+      });
+    }
+    case "triangular-prism":
+      return createTriangularPrism({
+        width: dimension(random.fork("width").float(2.2, 3.0)),
+        height: dimension(random.fork("height").float(1.7, 2.4)),
+        depth: dimension(random.fork("depth").float(1.8, 2.6)),
+        apexOffset: dimension(random.fork("apex").float(-0.35, 0.35)),
+      });
+    case "square-pyramid": {
+      const base = dimension(random.fork("base").float(2.2, 2.9));
+      return createSquarePyramid({
+        baseWidth: base,
+        baseDepth: dimension(base * random.fork("base-ratio").float(0.85, 1.1)),
+        height: dimension(random.fork("height").float(1.6, 2.3)),
+        apexOffsetX: dimension(random.fork("apex-x").float(-0.3, 0.3)),
+        apexOffsetY: dimension(random.fork("apex-y").float(-0.3, 0.3)),
+      });
+    }
+    case "trapezoidal-prism": {
+      const bottomWidth = dimension(random.fork("bottom-width").float(2.4, 3.2));
+      const topWidth = dimension(random.fork("top-width").float(1.15, bottomWidth - 0.55));
+      return createTrapezoidalPrism({
+        bottomWidth,
+        topWidth,
+        height: dimension(random.fork("height").float(1.45, 2.35)),
+        depth: dimension(random.fork("depth").float(1.55, 2.55)),
+      });
+    }
+    case "house-prism":
+      return createHousePrism({
+        width: dimension(random.fork("width").float(2, 2.9)),
+        depth: dimension(random.fork("depth").float(1.55, 2.55)),
+        wallHeight: dimension(random.fork("wall-height").float(0.95, 1.65)),
+        roofHeight: dimension(random.fork("roof-height").float(0.7, 1.35)),
+      });
+    case "profile-prism":
+      return random.fork("profile-choice").pick([
+        createCrownProfilePrism,
+        createChamferedProfilePrism,
+        createClippedRoofPrism,
+      ] as const)(random.fork("profile"));
+    case "concave-composite":
+      return createConcaveCompositePrism({
+        width: dimension(random.fork("width").float(2.6, 3.3)),
+        height: dimension(random.fork("height").float(2.0, 2.7)),
+        depth: dimension(random.fork("depth").float(1.7, 2.5)),
+        stepFractionX: dimension(random.fork("step-x").float(0.35, 0.65)),
+        stepFractionZ: dimension(random.fork("step-z").float(0.35, 0.65)),
+        variant: random.fork("variant").pick(["l-step", "top-notch"] as const),
+      });
+    default:
+      return family satisfies never;
   }
-  return createHousePrism({
-    width: dimension(random.fork("width").float(2, 2.9)),
-    depth: dimension(random.fork("depth").float(1.55, 2.55)),
-    wallHeight: dimension(random.fork("wall-height").float(0.95, 1.65)),
-    roofHeight: dimension(random.fork("roof-height").float(0.7, 1.35)),
+};
+
+/**
+ * Family production weights per band. Every family — cube, triangular
+ * prism, pyramid, and concave composite included — has a real production
+ * path; harder bands shift toward profile/concave solids and marking
+ * distractors rather than only shrinking deformation size.
+ */
+const FAMILY_WEIGHTS: Readonly<Record<
+  1 | 2 | 3 | 4 | 5,
+  readonly (readonly [FormSolidFamily, number])[]
+>> = {
+  1: [["cube", 0.3], ["triangular-prism", 0.25], ["square-pyramid", 0.2], ["trapezoidal-prism", 0.25]],
+  2: [["cube", 0.2], ["triangular-prism", 0.15], ["square-pyramid", 0.15], ["trapezoidal-prism", 0.2], ["house-prism", 0.15], ["concave-composite", 0.15]],
+  3: [["cube", 0.15], ["triangular-prism", 0.1], ["square-pyramid", 0.1], ["trapezoidal-prism", 0.15], ["house-prism", 0.15], ["profile-prism", 0.2], ["concave-composite", 0.15]],
+  4: [["cube", 0.1], ["triangular-prism", 0.05], ["square-pyramid", 0.1], ["trapezoidal-prism", 0.1], ["house-prism", 0.15], ["profile-prism", 0.3], ["concave-composite", 0.2]],
+  5: [["cube", 0.1], ["square-pyramid", 0.05], ["house-prism", 0.1], ["profile-prism", 0.45], ["concave-composite", 0.3]],
+};
+
+const createQuestionSolid = (
+  random: RandomSource,
+  difficulty: 1 | 2 | 3 | 4 | 5,
+): FamilySolid => {
+  const weights = FAMILY_WEIGHTS[difficulty];
+  const roll = random.fork("family").next();
+  let cumulative = 0;
+  let family = weights[weights.length - 1]![0];
+  for (const [candidate, weight] of weights) {
+    cumulative += weight;
+    if (roll < cumulative) {
+      family = candidate;
+      break;
+    }
+  }
+  return { family, polyhedron: createFamilySolid(family, random.fork(family)) };
+};
+
+/**
+ * Pattern assignment. Markings go on faces that can actually be seen in a
+ * folded choice (not downward-facing, not slivers), at least two of them
+ * directional so the arrangement has a chirality the mirror distractor
+ * can break, and some view of the correct solid shows at least two
+ * marked faces so the item is judgeable from the drawing.
+ */
+const DIRECTIONAL_KINDS: readonly FacePatternKind[] = [
+  "half-shaded",
+  "diagonal-shaded",
+  "stripes",
+  "dot",
+  "label",
+];
+const ALL_KINDS: readonly FacePatternKind[] = ["shaded", ...DIRECTIONAL_KINDS];
+const LABEL_GLYPHS = ["2", "3", "5", "7", "R", "F", "P", "L"] as const;
+
+const eligiblePatternFaces = (polyhedron: LogicalPolyhedron): readonly string[] => {
+  const oriented = orientPolyhedronFaces(polyhedron);
+  return oriented.flatMap(({ faceId, vertexIds }) => {
+    const normal = faceOutwardNormal(polyhedron.vertices, vertexIds);
+    if (normal[2] < -0.35) return [];
+    if (faceInradius(polyhedron.vertices, vertexIds) < 0.26) return [];
+    return [faceId];
   });
 };
 
-const createQuestionPolyhedron = (
+const patternedVisibleCount = (
+  polyhedron: LogicalPolyhedron,
+  presentedFaces: readonly PresentedFace[],
+  chirality: "original" | "mirrored",
+  viewQuarterTurns: 0 | 1 | 2 | 3,
+): number =>
+  choiceVisibleFaces(polyhedron, {
+    polyhedronId: polyhedron.id,
+    vertices: polyhedron.vertices,
+    presentedFaces,
+    patterns: patternsRecord(presentedFaces),
+    chirality,
+    fingerprint: "",
+    viewQuarterTurns,
+  }).filter(({ pattern }) => pattern !== undefined).length;
+
+const assignPatterns = (
+  polyhedron: LogicalPolyhedron,
   random: RandomSource,
   difficulty: 1 | 2 | 3 | 4 | 5,
-): LogicalPolyhedron => {
-  const complexFactories = [createCrownProfilePrism, createChamferedProfilePrism, createClippedRoofPrism] as const;
-  switch (difficulty) {
-    case 1:
-      return createFoundationPolyhedron(random.fork("foundation"));
-    case 2:
-      return random.fork("tier").chance(0.35)
-        ? random.fork("complex-choice").pick(complexFactories)(random.fork("complex"))
-        : createFoundationPolyhedron(random.fork("foundation"));
-    case 3:
-      return random.fork("tier").chance(0.75)
-        ? random.fork("complex-choice").pick(complexFactories)(random.fork("complex"))
-        : createFoundationPolyhedron(random.fork("foundation"));
-    case 4:
-    case 5:
-      return random.fork("complex-choice").pick(complexFactories)(random.fork("complex"));
-    default:
-      return difficulty satisfies never;
+): FacePatternSpecs => {
+  const eligible = eligiblePatternFaces(polyhedron);
+  const targetCount = Math.min(
+    eligible.length,
+    ({ 1: 2, 2: 2, 3: 3, 4: 3, 5: 4 } as const)[difficulty]
+      + (difficulty >= 2 && difficulty <= 4 && random.fork("extra").chance(0.5) ? 1 : 0),
+  );
+  let best: { specs: FacePatternSpecs; visible: number } | null = null;
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const attemptRandom = random.fork(`attempt-${attempt}`);
+    const faceIds = attemptRandom.fork("faces").shuffle(eligible).slice(0, targetCount);
+    const directional = attemptRandom.fork("directional").shuffle(DIRECTIONAL_KINDS);
+    const kinds: FacePatternKind[] = faceIds.map((_, index) => {
+      if (index < 2) return directional[index % directional.length]!;
+      return attemptRandom.fork(`kind-${index}`).pick(ALL_KINDS);
+    });
+    // At most one label glyph per question keeps it a unique landmark.
+    let labelSeen = false;
+    const specs: Record<string, FacePatternSpec> = {};
+    faceIds.forEach((faceId, index) => {
+      let kind = kinds[index]!;
+      if (kind === "label" && labelSeen) kind = "dot";
+      if (kind === "label"
+        && attemptRandom.fork(`label-keep-${index}`).chance(0.45)) {
+        kind = attemptRandom.fork(`label-swap-${index}`).pick(["dot", "stripes"] as const);
+      }
+      if (kind === "label") labelSeen = true;
+      const face = polyhedron.faces.find(({ id }) => id === faceId)!;
+      const specRandom = attemptRandom.fork(`spec-${faceId}`);
+      if (kind === "shaded") {
+        specs[faceId] = { kind };
+      } else if (kind === "half-shaded") {
+        const edgeIndex = specRandom.fork("edge").int(0, face.vertexIds.length - 1);
+        specs[faceId] = {
+          kind,
+          anchorEdgeVertexIds: [
+            face.vertexIds[edgeIndex]!,
+            face.vertexIds[(edgeIndex + 1) % face.vertexIds.length]!,
+          ],
+        };
+      } else {
+        specs[faceId] = {
+          kind,
+          anchorVertexId: specRandom.fork("vertex").pick(face.vertexIds),
+          ...(kind === "label"
+            ? { label: specRandom.fork("glyph").pick(LABEL_GLYPHS) }
+            : {}),
+        };
+      }
+    });
+    const presentedFaces = buildPresentedFaces(polyhedron, specs);
+    const visible = Math.max(...VIEW_TURNS.map((turn) =>
+      patternedVisibleCount(polyhedron, presentedFaces, "original", turn)));
+    if (visible >= 2) return specs;
+    if (best === null || visible > best.visible) best = { specs, visible };
   }
+  return best!.specs;
 };
 
 const centerOf = (vertices: readonly Vec3[]): Vec3 => [
@@ -143,32 +351,6 @@ const centerOf = (vertices: readonly Vec3[]): Vec3 => [
   vertices.reduce((sum, [, y]) => sum + y, 0) / vertices.length,
   vertices.reduce((sum, [, , z]) => sum + z, 0) / vertices.length,
 ];
-
-const choiceFingerprint = (
-  polyhedronId: LogicalPolyhedron["id"],
-  vertices: readonly Vec3[],
-): string => fingerprint64(canonicalStringify({ polyhedronId, vertices } as unknown as JsonValue));
-
-const geometrySeparation = (source: readonly Vec3[], candidate: readonly Vec3[]): number => {
-  if (source.length !== candidate.length || source.length === 0) return Number.POSITIVE_INFINITY;
-  const xs = source.map(([x]) => x);
-  const ys = source.map(([, y]) => y);
-  const zs = source.map(([, , z]) => z);
-  const span = Math.max(
-    Math.max(...xs) - Math.min(...xs),
-    Math.max(...ys) - Math.min(...ys),
-    Math.max(...zs) - Math.min(...zs),
-    1e-9,
-  );
-  return Math.max(...source.map((vertex, index) => {
-    const other = candidate[index] ?? vertex;
-    return Math.hypot(
-      vertex[0] - other[0],
-      vertex[1] - other[1],
-      vertex[2] - other[2],
-    ) / span;
-  }));
-};
 
 const scaleAxis = (
   vertices: readonly Vec3[],
@@ -221,11 +403,18 @@ const axisScaleAmount = (
   return Math.min(0.45, Math.max(baseAmount, 0.13 * maximumSpan / axisSpan));
 };
 
+/**
+ * Geometry deformations. Every candidate is planarity-checked before use
+ * (facesArePlanar): a deformation that would twist a face into a
+ * non-planar quad is constrained out rather than drawn as an impossible
+ * solid. For the current families taper/lean keep faces planar, and the
+ * check proves it per candidate instead of assuming it.
+ */
 const deformations = (
   vertices: readonly Vec3[],
   difficulty: 1 | 2 | 3 | 4 | 5,
 ): readonly { readonly vertices: readonly Vec3[]; readonly mutation: string }[] => {
-  const amount = ({ 1: 0.30, 2: 0.27, 3: 0.23, 4: 0.19, 5: 0.16 } as const)[difficulty];
+  const amount = ({ 1: 0.3, 2: 0.27, 3: 0.23, 4: 0.19, 5: 0.16 } as const)[difficulty];
   const heightAmount = axisScaleAmount(vertices, 2, amount);
   const widthAmount = axisScaleAmount(vertices, 0, amount);
   const depthAmount = axisScaleAmount(vertices, 1, amount);
@@ -238,38 +427,246 @@ const deformations = (
   ];
 };
 
-type Deformation = {
+interface ChoiceCandidate {
+  readonly kind: FormDistractorKind | "correct";
+  readonly mutation?: string;
   readonly vertices: readonly Vec3[];
-  readonly mutation: string;
+  readonly chirality: "original" | "mirrored";
+  readonly specs: FacePatternSpecs;
+  /** Faces whose marking differs from the correct choice (pattern kinds). */
+  readonly affectedFaceIds: readonly string[];
+  readonly minPatternedVisible: number;
+}
+
+const rotateSpecAnchor = (
+  polyhedron: LogicalPolyhedron,
+  faceId: string,
+  spec: FacePatternSpec,
+): FacePatternSpec | null => {
+  const face = polyhedron.faces.find(({ id }) => id === faceId)!;
+  if (spec.anchorVertexId !== undefined) {
+    const index = face.vertexIds.indexOf(spec.anchorVertexId);
+    if (index < 0) return null;
+    return {
+      ...spec,
+      anchorVertexId: face.vertexIds[(index + 1) % face.vertexIds.length]!,
+    };
+  }
+  if (spec.anchorEdgeVertexIds !== undefined) {
+    const [a] = spec.anchorEdgeVertexIds;
+    const index = face.vertexIds.indexOf(a);
+    if (index < 0) return null;
+    const next = (index + 1) % face.vertexIds.length;
+    return {
+      ...spec,
+      anchorEdgeVertexIds: [
+        face.vertexIds[next]!,
+        face.vertexIds[(next + 1) % face.vertexIds.length]!,
+      ],
+    };
+  }
+  return null;
 };
 
-const selectDeformations = (
-  vertices: readonly Vec3[],
-  pool: readonly Deformation[],
+const distractorCandidates = (
+  polyhedron: LogicalPolyhedron,
+  specs: FacePatternSpecs,
   random: RandomSource,
-): readonly Deformation[] => {
-  const candidates = random.fork("candidate-order").shuffle(pool);
-  const validTriples: Array<readonly [typeof candidates[number], typeof candidates[number], typeof candidates[number]]> = [];
-  for (let first = 0; first < candidates.length; first += 1) {
-    for (let second = first + 1; second < candidates.length; second += 1) {
-      for (let third = second + 1; third < candidates.length; third += 1) {
-        const triple = [candidates[first]!, candidates[second]!, candidates[third]!] as const;
-        const sourceSeparated = triple.every(({ vertices: candidate }) =>
-          geometrySeparation(vertices, candidate) >= 0.06);
-        const pairwiseSeparated = triple.every(({ vertices: candidate }, index) =>
-          triple.slice(index + 1).every(({ vertices: other }) =>
-            Math.min(
-              geometrySeparation(candidate, other),
-              geometrySeparation(other, candidate),
-            ) >= 0.045));
-        if (sourceSeparated && pairwiseSeparated) validTriples.push(triple);
-      }
+  difficulty: 1 | 2 | 3 | 4 | 5,
+): readonly ChoiceCandidate[] => {
+  const candidates: ChoiceCandidate[] = [];
+  const patternedFaceIds = Object.keys(specs);
+  const adjacency = buildFaceAdjacency(polyhedron);
+  const adjacentPairs = new Set(adjacency.map(({ faceA, faceB }) =>
+    faceA < faceB ? `${faceA}|${faceB}` : `${faceB}|${faceA}`));
+  const areAdjacent = (a: string, b: string): boolean =>
+    adjacentPairs.has(a < b ? `${a}|${b}` : `${b}|${a}`);
+
+  // Mirror / chirality: same solid and markings folded the other way.
+  candidates.push({
+    kind: "mirror",
+    mutation: "mirrored-solid",
+    vertices: polyhedron.vertices,
+    chirality: "mirrored",
+    specs,
+    affectedFaceIds: patternedFaceIds,
+    minPatternedVisible: 2,
+  });
+
+  // Pattern orientation: one directional marking rotated to the next
+  // corner/edge of its face.
+  for (const faceId of random.fork("orientation-faces").shuffle(patternedFaceIds)) {
+    const rotated = rotateSpecAnchor(polyhedron, faceId, specs[faceId]!);
+    if (rotated === null) continue;
+    candidates.push({
+      kind: "pattern-orientation",
+      mutation: `pattern-rotated-${faceId}`,
+      vertices: polyhedron.vertices,
+      chirality: "original",
+      specs: { ...specs, [faceId]: rotated },
+      affectedFaceIds: [faceId],
+      minPatternedVisible: 1,
+    });
+  }
+
+  // Adjacency / relative-face errors: a marking moved or swapped onto a
+  // different face, preferring non-adjacent targets so faces that are
+  // opposite in the net appear adjacent (or a marked face becomes the
+  // wrong neighbour). Anchors are re-expressed on the target face.
+  const swapPairs: Array<readonly [string, string]> = [];
+  for (const faceId of patternedFaceIds) {
+    for (const other of polyhedron.faces) {
+      if (other.id === faceId) continue;
+      swapPairs.push([faceId, other.id] as const);
     }
   }
-  if (validTriples.length === 0) {
-    throw new Error("Could not create three meaningfully separated form-development distractors");
+  const orderedPairs = random.fork("swap-pairs").shuffle(swapPairs)
+    .sort(([a1, b1], [a2, b2]) =>
+      Number(areAdjacent(a1, b1)) - Number(areAdjacent(a2, b2)));
+  for (const [faceId, otherId] of orderedPairs.slice(0, 4)) {
+    const source = specs[faceId]!;
+    const target = specs[otherId];
+    const otherFace = polyhedron.faces.find(({ id }) => id === otherId)!;
+    const sourceFace = polyhedron.faces.find(({ id }) => id === faceId)!;
+    const moveSpec = (
+      spec: FacePatternSpec,
+      from: typeof sourceFace,
+      to: typeof otherFace,
+    ): FacePatternSpec | null => {
+      if (spec.anchorVertexId !== undefined) {
+        const index = from.vertexIds.indexOf(spec.anchorVertexId);
+        if (index < 0) return null;
+        return {
+          ...spec,
+          anchorVertexId: to.vertexIds[index % to.vertexIds.length]!,
+        };
+      }
+      if (spec.anchorEdgeVertexIds !== undefined) {
+        const index = from.vertexIds.indexOf(spec.anchorEdgeVertexIds[0]);
+        if (index < 0) return null;
+        const edge = index % to.vertexIds.length;
+        return {
+          ...spec,
+          anchorEdgeVertexIds: [
+            to.vertexIds[edge]!,
+            to.vertexIds[(edge + 1) % to.vertexIds.length]!,
+          ],
+        };
+      }
+      return spec;
+    };
+    const movedSource = moveSpec(source, sourceFace, otherFace);
+    if (movedSource === null) continue;
+    const nextSpecs: Record<string, FacePatternSpec> = { ...specs };
+    nextSpecs[otherId] = movedSource;
+    if (target === undefined) {
+      delete nextSpecs[faceId];
+    } else {
+      const movedTarget = moveSpec(target, otherFace, sourceFace);
+      if (movedTarget === null) continue;
+      nextSpecs[faceId] = movedTarget;
+    }
+    candidates.push({
+      kind: "pattern-swap",
+      mutation: `pattern-adjacency-${faceId}-${otherId}`,
+      vertices: polyhedron.vertices,
+      chirality: "original",
+      specs: nextSpecs,
+      affectedFaceIds: [faceId, otherId],
+      minPatternedVisible: 2,
+    });
   }
-  return random.fork("triple-choice").pick(validTriples);
+
+  // Geometry deformations with markings carried along.
+  for (const deformation of deformations(polyhedron.vertices, difficulty)) {
+    candidates.push({
+      kind: "geometry-deformation",
+      mutation: deformation.mutation,
+      vertices: deformation.vertices,
+      chirality: "original",
+      specs,
+      affectedFaceIds: [],
+      minPatternedVisible: 1,
+    });
+  }
+  return candidates;
+};
+
+const isConvexPolygon = (polygon: readonly Vec2[]): boolean => {
+  let sign = 0;
+  for (let index = 0; index < polygon.length; index += 1) {
+    const a = polygon[index]!;
+    const b = polygon[(index + 1) % polygon.length]!;
+    const c = polygon[(index + 2) % polygon.length]!;
+    const cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+    if (Math.abs(cross) <= 1e-12) continue;
+    const current = Math.sign(cross);
+    if (sign !== 0 && current !== sign) return false;
+    sign = current;
+  }
+  return true;
+};
+
+/**
+ * Picks a view turn for one choice: no two visible faces may overlap in
+ * projection (painter order cannot resolve a concave notch facing the
+ * camera, so such views are not drawn), enough marked faces are visible
+ * to judge the choice, and for pattern distractors at least one affected
+ * face is visible so the error is detectable from the drawing.
+ */
+const chooseViewTurn = (
+  polyhedron: LogicalPolyhedron,
+  candidate: ChoiceCandidate,
+  presentedFaces: readonly PresentedFace[],
+  random: RandomSource,
+): 0 | 1 | 2 | 3 => {
+  const scored = random.fork("turns").shuffle(VIEW_TURNS).map((turn) => {
+    const visible = choiceVisibleFaces(polyhedron, {
+      polyhedronId: polyhedron.id,
+      vertices: candidate.vertices,
+      presentedFaces,
+      patterns: patternsRecord(presentedFaces),
+      chirality: candidate.chirality,
+      fingerprint: "",
+      viewQuarterTurns: turn,
+    });
+    let overlap = 0;
+    for (let first = 0; first < visible.length; first += 1) {
+      for (let second = first + 1; second < visible.length; second += 1) {
+        const a = visible[first]!.polygon;
+        const b = visible[second]!.polygon;
+        if (isConvexPolygon(b)) overlap += polygonIntersectionArea(a, b);
+        else if (isConvexPolygon(a)) overlap += polygonIntersectionArea(b, a);
+        else overlap += 1;
+      }
+    }
+    const patternedVisible = visible
+      .filter(({ pattern }) => pattern !== undefined).length;
+    const affectedVisible = visible
+      .some(({ faceId }) => candidate.affectedFaceIds.includes(faceId));
+    return { turn, overlap, patternedVisible, affectedVisible };
+  });
+  const clean = scored.filter(({ overlap }) => overlap <= 1e-7);
+  const pool = clean.length > 0 ? clean : scored;
+  const satisfying = pool.filter(({ patternedVisible, affectedVisible }) =>
+    patternedVisible >= candidate.minPatternedVisible
+    && (candidate.kind !== "pattern-orientation" || affectedVisible));
+  const ranked = (satisfying.length > 0 ? satisfying : pool)
+    .sort((a, b) => b.patternedVisible - a.patternedVisible
+      || Number(b.affectedVisible) - Number(a.affectedVisible)
+      || a.overlap - b.overlap);
+  return ranked[0]!.turn;
+};
+
+const KIND_PREFERENCE: Readonly<Record<
+  1 | 2 | 3 | 4 | 5,
+  readonly FormDistractorKind[]
+>> = {
+  1: ["geometry-deformation", "pattern-orientation", "pattern-swap", "mirror"],
+  2: ["pattern-orientation", "geometry-deformation", "pattern-swap", "mirror"],
+  3: ["pattern-swap", "pattern-orientation", "mirror", "geometry-deformation"],
+  4: ["mirror", "pattern-swap", "pattern-orientation", "geometry-deformation"],
+  5: ["mirror", "pattern-swap", "pattern-orientation", "geometry-deformation"],
 };
 
 export const generateFormDevelopmentQuestion = (
@@ -277,60 +674,158 @@ export const generateFormDevelopmentQuestion = (
   difficulty: 1 | 2 | 3 | 4 | 5 = 3,
 ): FormDevelopmentQuestion => {
   const random = createRandomSource(seed);
-  const polyhedron = createQuestionPolyhedron(random.fork("polyhedron"), difficulty);
-  const netVariant = random.fork("net-layout").int(0, 2);
-  const { net, style: netLayoutStyle } = createNetWithStyle(polyhedron, netVariant);
-  const patterns = {};
-  const targetFingerprint = choiceFingerprint(polyhedron.id, polyhedron.vertices);
+  const { family, polyhedron } = createQuestionSolid(random.fork("solid"), difficulty);
+  const specs = assignPatterns(polyhedron, random.fork("patterns"), difficulty);
+  const patternedFaceIds = polyhedron.faces
+    .map(({ id }) => id)
+    .filter((faceId) => specs[faceId] !== undefined);
 
-  // Generation-side rejection under the independent fold solver: the
-  // intended solid must fold from the presented net, and every distractor
-  // candidate must be genuinely non-foldable (not merely geometrically
-  // separated). A deformation that the solver can still fold — for example
-  // one that is equivalent to the intended solid under the unmarked-face
-  // decision boundary — is removed from the pool before selection; if
-  // fewer than three survive, generation fails for this seed instead of
-  // emitting a question with a second foldable choice.
-  const foldSolver = createNetFoldSolver(net);
-  const intended = foldSolver.analyze({
+  // Net layout sampled from face-adjacency spanning trees; markings are
+  // attached in net polygon order (the stored face vertex order), the
+  // same face-local anchors the choices carry in presented-cycle order.
+  let sampled = createSpanningTreeNet(polyhedron, random.fork("net"), 80);
+  for (let retry = 0; sampled.style !== "spanning-tree" && retry < 3; retry += 1) {
+    sampled = createSpanningTreeNet(polyhedron, random.fork(`net-retry-${retry}`), 80);
+  }
+  if (sampled.style !== "spanning-tree") {
+    throw new Error(`Could not sample a spanning-tree net for ${seed}`);
+  }
+  const net = {
+    ...sampled.net,
+    faces: sampled.net.faces.map((netFace) => {
+      const spec = specs[netFace.faceId];
+      if (spec === undefined) return netFace;
+      const face = polyhedron.faces.find(({ id }) => id === netFace.faceId)!;
+      return { ...netFace, pattern: patternForVertexOrder(spec, face.vertexIds) };
+    }),
+  };
+
+  const correctCandidate: ChoiceCandidate = {
+    kind: "correct",
     vertices: polyhedron.vertices,
     chirality: "original",
+    specs,
+    affectedFaceIds: [],
+    minPatternedVisible: 2,
+  };
+
+  // Generation-side rejection under the independent fold solver: the
+  // intended solid must fold from the presented net including markings,
+  // and every distractor candidate must be genuinely non-foldable —
+  // mirror, pattern-orientation, adjacency-swap, and deformation
+  // candidates alike. A candidate the solver can still fold (for example
+  // a mirror whose markings happen to be symmetric) is removed from the
+  // pool instead of becoming a second correct answer.
+  const foldSolver = createNetFoldSolver(net);
+  const solverChoice = (candidate: ChoiceCandidate) => ({
+    vertices: candidate.vertices,
+    presentedFaces: buildPresentedFaces(polyhedron, candidate.specs)
+      .map(({ vertexIds, pattern }) => ({ vertexIds, pattern })),
+    chirality: candidate.chirality,
   });
+  const intended = foldSolver.analyze(solverChoice(correctCandidate));
   if (!intended.foldable) {
     throw new Error(
       `Form development net does not fold into its solid for ${seed}: ${intended.reason}`,
     );
   }
-  const deformationPool = deformations(polyhedron.vertices, difficulty)
-    .filter((candidate) => !foldSolver.analyze({
+  const pool = distractorCandidates(
+    polyhedron,
+    specs,
+    random.fork("distractors"),
+    difficulty,
+  ).filter((candidate) => {
+    const presentedFaces = buildPresentedFaces(polyhedron, candidate.specs);
+    if (!facesArePlanar(candidate.vertices, presentedFaces)) return false;
+    return !foldSolver.analyze(solverChoice(candidate)).foldable;
+  });
+
+  const partialFor = (
+    candidate: ChoiceCandidate,
+    viewRandom: RandomSource,
+  ): Omit<FormDevelopmentChoice, "svg"> & { readonly candidate: ChoiceCandidate } => {
+    const presentedFaces = buildPresentedFaces(polyhedron, candidate.specs);
+    const viewQuarterTurns = chooseViewTurn(
+      polyhedron,
+      candidate,
+      presentedFaces,
+      viewRandom,
+    );
+    return {
+      candidate,
+      polyhedronId: polyhedron.id,
       vertices: candidate.vertices,
-      chirality: "original",
-    }).foldable);
-  if (deformationPool.length < 3) {
+      presentedFaces,
+      viewQuarterTurns,
+      patterns: patternsRecord(presentedFaces),
+      chirality: candidate.chirality,
+      fingerprint: fingerprint64(canonicalStringify({
+        polyhedronId: polyhedron.id,
+        vertices: candidate.vertices,
+        chirality: candidate.chirality,
+        presentedFaces,
+      } as unknown as JsonValue)),
+      ...(candidate.mutation === undefined ? {} : { mutation: candidate.mutation }),
+    };
+  };
+
+  const correctPartial = partialFor(correctCandidate, random.fork("correct-view"));
+  const renderedKey = (
+    partial: Omit<FormDevelopmentChoice, "svg">,
+  ): string => renderFoldedChoice(polyhedron, partial, "Form development choice")
+    .replace(/<title>[^<]*<\/title>/gu, "<title/>")
+    .replace(/aria-label="[^"]*"/gu, "aria-label=\"\"");
+
+  // Select three distractors: one per kind in difficulty preference
+  // order first (so marking/chirality errors are represented at harder
+  // bands), then fill from the remaining pool. Rendered drawings must be
+  // pairwise distinct and distinct from the correct drawing.
+  const preference = KIND_PREFERENCE[difficulty];
+  const kindJitter = new Map<FormDistractorKind, number>(
+    preference.map((kind) => [
+      kind,
+      preference.indexOf(kind) + random.fork(`kind-jitter-${kind}`).next() * 2.4,
+    ]),
+  );
+  const orderedPool = [...pool].sort((a, b) =>
+    (kindJitter.get(a.kind as FormDistractorKind) ?? 99)
+    - (kindJitter.get(b.kind as FormDistractorKind) ?? 99));
+  const selected: Array<ReturnType<typeof partialFor>> = [];
+  const usedKeys = new Set([renderedKey(correctPartial)]);
+  const trySelect = (candidate: ChoiceCandidate, index: number): boolean => {
+    const partial = partialFor(candidate, random.fork(`distractor-view-${index}`));
+    const key = renderedKey(partial);
+    if (usedKeys.has(key)) return false;
+    usedKeys.add(key);
+    selected.push(partial);
+    return true;
+  };
+  const usedKinds = new Set<string>();
+  orderedPool.forEach((candidate, index) => {
+    if (selected.length >= 3 || usedKinds.has(candidate.kind)) return;
+    if (trySelect(candidate, index)) usedKinds.add(candidate.kind);
+  });
+  orderedPool.forEach((candidate, index) => {
+    if (selected.length >= 3) return;
+    if (selected.some(({ candidate: chosen }) => chosen === candidate)) return;
+    trySelect(candidate, index + 100);
+  });
+  if (selected.length < 3) {
     throw new Error(
       `Could not create three non-foldable form-development distractors for ${seed}`,
     );
   }
-  const wrong = selectDeformations(
-    polyhedron.vertices,
-    deformationPool,
-    random.fork("geometry-distractors"),
+
+  const shuffled = random.fork("choice-order").shuffle([correctPartial, ...selected]);
+  const partialChoices = shuffled.map((entry) => {
+    const { candidate: _omitted, ...partial } = entry;
+    void _omitted;
+    return partial;
+  });
+  const correctChoiceIndex = shuffled.findIndex(
+    ({ candidate }) => candidate.kind === "correct",
   );
-  const raw = [
-    { vertices: polyhedron.vertices },
-    ...wrong,
-  ];
-  const shuffled = random.fork("choice-order").shuffle(raw);
-  const viewTurns = random.fork("choice-view-turns").shuffle(VIEW_TURNS);
-  const partialChoices = shuffled.map((candidate, index) => ({
-    polyhedronId: polyhedron.id,
-    vertices: candidate.vertices,
-    viewQuarterTurns: viewTurns[index] ?? 0,
-    patterns,
-    chirality: "original" as const,
-    fingerprint: choiceFingerprint(polyhedron.id, candidate.vertices),
-    ...("mutation" in candidate ? { mutation: candidate.mutation } : {}),
-  }));
+  const targetFingerprint = correctPartial.fingerprint;
   // One shared scale for net + choices: same-size viewBoxes, translation
   // only (audit P0-4 / §2.6).
   const viewBoxes = sharedFormViewBoxes(net, polyhedron, partialChoices);
@@ -343,50 +838,70 @@ export const generateFormDevelopmentQuestion = (
       viewBoxes.choices[index],
     ),
   }));
-  const correctChoiceIndex = choices.findIndex(({ fingerprint }) => fingerprint === targetFingerprint);
+  const netPatterns = Object.fromEntries(
+    net.faces.flatMap((face) =>
+      face.pattern === undefined ? [] : [[face.faceId, face.pattern] as const]),
+  );
   const questionFingerprint = fingerprint64(canonicalStringify({
     net,
+    family,
     vertices: polyhedron.vertices,
   } as unknown as JsonValue));
-  const complexModel = polyhedron.id.startsWith("profile-");
+  const complexModel = family === "profile-prism" || family === "concave-composite";
   const base: FormDevelopmentQuestion = {
     id: `form-development-${questionFingerprint}`,
     engineVersion: "0.1.0",
     type: "form-development",
     seed,
-    templateId: `${polyhedron.id}-geometry-v3`,
-    templateVersion: 3,
-    prompt: { polyhedron, net, svg: renderNet(net, patterns, viewBoxes.net), targetFingerprint },
+    templateId: `${polyhedron.id}-pattern-v4`,
+    templateVersion: 4,
+    prompt: {
+      polyhedron,
+      net,
+      svg: renderNet(net, netPatterns, viewBoxes.net),
+      targetFingerprint,
+    },
     choices,
     correctChoiceIndex,
     explanation: {
       type: "form-development",
       adjacency: buildFaceAdjacency(polyhedron),
-      markedFaces: [],
+      markedFaces: patternedFaceIds,
       chirality: "original",
     },
     difficulty: {
-      raw: difficulty * 10 + polyhedron.faces.length * 2,
-      normalized: Math.min(1, (difficulty * 10 + polyhedron.faces.length * 2) / 75),
+      raw: difficulty * 10 + polyhedron.faces.length * 2 + patternedFaceIds.length,
+      normalized: Math.min(
+        1,
+        (difficulty * 10 + polyhedron.faces.length * 2 + patternedFaceIds.length) / 80,
+      ),
       band: difficulty,
       components: {
         faceCount: polyhedron.faces.length,
-        profileEdgeCount: polyhedron.vertices.length / 2,
-        markedFaceCount: 0,
-        geometryChoiceModel: 3,
+        vertexCount: polyhedron.vertices.length,
+        markedFaceCount: patternedFaceIds.length,
+        patternedFaceCount: patternedFaceIds.length,
+        geometryChoiceModel: 4,
       },
     },
     validation: { passed: false, checks: [] },
     fingerprints: { net: questionFingerprint, target: targetFingerprint },
     metadata: {
       polyhedronId: polyhedron.id,
-      choiceModel: "dimensional-geometry-v3",
+      solidFamily: family,
+      choiceModel: "patterned-geometry-v4",
       geometryVariation: "continuous-parameters",
-      modelTier: complexModel ? "golden-complex-v3" : "foundation-v2",
+      modelTier: complexModel ? "complex-v4" : "foundation-v4",
       faceCount: polyhedron.faces.length,
-      netLayoutStyle,
-      netLayoutVariant: netVariant,
-      variedChoiceOrientations: true,
+      patternedFaceCount: patternedFaceIds.length,
+      patternKinds: patternedFaceIds.map((faceId) => specs[faceId]!.kind),
+      distractorKinds: shuffled
+        .filter(({ candidate }) => candidate.kind !== "correct")
+        .map(({ candidate }) => candidate.kind),
+      netLayoutStyle: sampled.style,
+      netLayoutSignature: sampled.signature,
+      variedChoiceOrientations:
+        new Set(choices.map(({ viewQuarterTurns }) => viewQuarterTurns)).size > 1,
       // Shared display-scale contract: same-size viewBoxes on net and
       // choices, 1 SVG unit = 1 model unit (see render.ts).
       displayScale: FORM_DISPLAY_SCALE,

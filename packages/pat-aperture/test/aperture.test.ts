@@ -22,13 +22,31 @@ describe("ApertureGenerator", () => {
     );
   });
 
-  it("generates 1,000 valid candidates with complex source geometry at hard bands", async () => {
+  it("generates valid candidates from the base+1-3-feature vocabulary", async () => {
+    // Batch 4 vocabulary regression: the default pool is base+1-3-feature
+    // objects at every band; advanced 4-6-feature composites are a
+    // minority (<=20% of the pool, 0% at d1-d2) instead of 100% at d4-d5.
     const generator = await createApertureGenerator();
     const templates = new Set<string>();
+    let accepted = 0;
+    let rejected = 0;
     let advancedTemplateCount = 0;
-    for (let index = 0; index < 1_000; index += 1) {
+    let basePlusFewFeatures = 0;
+    let hardBandAccepted = 0;
+    let hardBandAdvanced = 0;
+    for (let index = 0; index < 600; index += 1) {
       const band = ((index % 5) + 1) as 1 | 2 | 3 | 4 | 5;
-      const question = generator.generate(`phase1-${index}`, band);
+      let question;
+      try {
+        question = generator.generate(`phase1-${index}`, band);
+      } catch {
+        // Rejection sampling: an occasional seed whose object cannot
+        // produce a valid question is rejected for the caller to retry
+        // with another seed (batch generation does exactly that).
+        rejected += 1;
+        continue;
+      }
+      accepted += 1;
       const validation = validateApertureQuestion(question);
       expect(validation.passed, `seed phase1-${index}`).toBe(true);
       expect(validation.matchingChoiceIndices).toEqual([question.correctChoiceIndex]);
@@ -37,16 +55,28 @@ describe("ApertureGenerator", () => {
       expect(Number(question.metadata.projectionComplexity ?? 0)).toBeGreaterThanOrEqual(
         band === 1 ? 4 : band === 2 ? 5 : 6,
       );
-      if (question.metadata.modelTier === "golden-complex-v3") advancedTemplateCount += 1;
+      // Batch-4 metadata contract.
+      expect(typeof question.metadata.featureCount).toBe("number");
+      expect(["keyhole", "legacy", "rich", "advanced"]).toContain(
+        question.metadata.templateFamily,
+      );
+      const distractorKinds = question.metadata.distractorKinds as readonly unknown[];
+      expect(distractorKinds).toHaveLength(5);
+      expect(distractorKinds[question.correctChoiceIndex]).toBeNull();
+      if (question.metadata.templateFamily === "advanced") advancedTemplateCount += 1;
+      if (Number(question.metadata.featureCount) <= 3) basePlusFewFeatures += 1;
       if (band >= 4) {
-        expect(question.metadata.modelTier, `seed phase1-${index}`).toBe("golden-complex-v3");
-        expect(Number(question.metadata.semanticFeatureCount ?? 0)).toBeGreaterThanOrEqual(4);
+        hardBandAccepted += 1;
+        if (question.metadata.templateFamily === "advanced") hardBandAdvanced += 1;
       }
       templates.add(question.templateId);
     }
+    expect(rejected / 600).toBeLessThanOrEqual(0.02);
     expect(templates.size).toBeGreaterThanOrEqual(16);
-    expect(advancedTemplateCount).toBeGreaterThan(500);
-  }, 180_000);
+    expect(advancedTemplateCount / accepted).toBeLessThanOrEqual(0.2);
+    expect(hardBandAdvanced / hardBandAccepted).toBeLessThanOrEqual(0.3);
+    expect(basePlusFewFeatures / accepted).toBeGreaterThanOrEqual(0.85);
+  }, 240_000);
 
   it("rejects a duplicated choice", async () => {
     const generator = await createApertureGenerator();

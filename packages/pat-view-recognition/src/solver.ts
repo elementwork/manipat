@@ -75,15 +75,25 @@ import type {
  * Correspondence gaps or misalignments larger than TOL are inconsistent;
  * generated distractors miss by whole feature spacings, far above TOL.
  *
- * Boundary: for drawings containing diagonal/curved edges (wedge, chamfer,
- * gable, taper, bore), check 5 does not apply and checks 2-4 are
- * necessary but not sufficient: a dashed/solid flip of such a drawing, or
- * a mirror whose feature coordinates happen to align, can pass them even
- * though no solid realizes it. The generator therefore only admits
- * distractors this solver proves inconsistent (see distractors.ts), so an
- * emitted question always has exactly one consistent choice; a hand-made
+ * Boundary: for drawings containing diagonal/curved edges (wedge slope,
+ * chamfer, gable, taper, cylinder boss/through-hole circles, rounded-edge
+ * arcs — the batch 4 vocabulary), check 5 does not apply and checks 2-4
+ * are necessary but not sufficient. Curved surfaces arrive polygonized
+ * (32-segment circles, 16-chord quarter arcs), so correspondence reasons
+ * about chords and tangent silhouette lines, not analytic curves: it
+ * does refute the canonical position errors — a mirrored through-hole
+ * or a boss on the wrong side in the diagonal plate composite — because
+ * the misplaced circle/wall lines then have no depth assignment covered
+ * by the given views (locked by the vocabulary oracle tests). What it
+ * cannot prove is a pure solid/dashed status error in such a drawing (e.g. a hole
+ * circle redrawn dashed as if it were an under-plate boss), because
+ * checks 2-4 ignore which lines are dashed; a mirror whose feature
+ * coordinates happen to align can likewise pass even though no solid
+ * realizes it. The generator therefore only admits distractors this
+ * solver proves inconsistent (see distractors.ts), so an emitted
+ * question always has exactly one consistent choice; a hand-made
  * question whose distractor is correspondence-consistent but unrealizable
- * in the diagonal case is outside what this solver can refute.
+ * in the diagonal/curved case is outside what this solver can refute.
  */
 export const TFE_SOLVER_TOLERANCE = 0.01;
 const TOL = TFE_SOLVER_TOLERANCE;
@@ -246,6 +256,8 @@ interface SolverContext {
   readonly givenV: TfePresentedView;
   readonly unionU: readonly Segment2[];
   readonly unionV: readonly Segment2[];
+  /** Feature coordinates along the missing view's depth axis. */
+  readonly depthCoordinates: readonly number[];
 }
 
 const frameMatches = (diagram: TfePresentedView): boolean => {
@@ -360,6 +372,23 @@ const freeAxisCandidates = (
   return [...pairs.values()];
 };
 
+/**
+ * Existence check over free-axis candidates, evaluating line candidates
+ * first and only constructing the (quadratic) feature-coordinate grid if
+ * none of them works. With curved vocabulary a view carries dozens of
+ * feature coordinates, so eagerly building the grid for every
+ * subsegment dominated solver time; the candidate set and therefore the
+ * verdict are unchanged.
+ */
+const someFreeAxisCandidate = (
+  constraining: Parameters<typeof freeAxisCandidates>[0],
+  freeAxis: Axis,
+  freeCoordinates: readonly number[],
+  predicate: (pair: readonly [number, number]) => boolean,
+): boolean =>
+  freeAxisCandidates(constraining, freeAxis, freeCoordinates, false).some(predicate)
+  || freeAxisCandidates(constraining, freeAxis, freeCoordinates, true).some(predicate);
+
 /** Breakpoints splitting a segment at feature coordinates and junctions. */
 const splitParameters = (
   segment: Segment2,
@@ -385,9 +414,11 @@ const splitParameters = (
   if (lengthSquared > 0) {
     for (const other of junctionSegments) {
       for (const point of [other.a, other.b]) {
-        if (distancePointToSegment(point, segment) > TOL) continue;
         const t = ((point[0] - segment.a[0]) * dx + (point[1] - segment.a[1]) * dy) / lengthSquared;
-        if (t > 1e-6 && t < 1 - 1e-6) parameters.add(t);
+        if (t <= 1e-6 || t >= 1 - 1e-6) continue;
+        const offsetX = point[0] - (segment.a[0] + t * dx);
+        const offsetY = point[1] - (segment.a[1] + t * dy);
+        if (offsetX * offsetX + offsetY * offsetY <= TOL * TOL) parameters.add(t);
       }
     }
   }
@@ -429,12 +460,7 @@ const choiceSegmentExplainable = (
     ],
     taggedSegments(choice),
   );
-  const depthCoordinates = [
-    ...new Set([
-      ...axisEndpointCoordinates(context.givenU, depth),
-      ...axisEndpointCoordinates(context.givenV, depth),
-    ]),
-  ];
+  const { depthCoordinates } = context;
   for (let index = 0; index < parameters.length - 1; index += 1) {
     const t1 = parameters[index]!;
     const t2 = parameters[index + 1]!;
@@ -449,23 +475,24 @@ const choiceSegmentExplainable = (
     ] as const;
     // Line candidates first (a real edge's projection lies on a drawn
     // segment's line); the full feature-coordinate grid is the fallback.
-    const candidates = [
-      ...freeAxisCandidates(constraining, depth, depthCoordinates, false),
-      ...freeAxisCandidates(constraining, depth, depthCoordinates, true),
-    ];
-    const explainable = candidates.some(([d1, d2]) => {
-      const first = axisValues([[u, su1], [v, sv1], [depth, d1]]);
-      const second = axisValues([[u, su2], [v, sv2], [depth, d2]]);
-      return coveredByUnion(
-        viewPoint(context.givenU.name, first),
-        viewPoint(context.givenU.name, second),
-        context.unionU,
-      ) && coveredByUnion(
-        viewPoint(context.givenV.name, first),
-        viewPoint(context.givenV.name, second),
-        context.unionV,
-      );
-    });
+    const explainable = someFreeAxisCandidate(
+      constraining,
+      depth,
+      depthCoordinates,
+      ([d1, d2]) => {
+        const first = axisValues([[u, su1], [v, sv1], [depth, d1]]);
+        const second = axisValues([[u, su2], [v, sv2], [depth, d2]]);
+        return coveredByUnion(
+          viewPoint(context.givenU.name, first),
+          viewPoint(context.givenU.name, second),
+          context.unionU,
+        ) && coveredByUnion(
+          viewPoint(context.givenV.name, first),
+          viewPoint(context.givenV.name, second),
+          context.unionV,
+        );
+      },
+    );
     if (!explainable) return false;
   }
   return true;
@@ -483,6 +510,7 @@ const givenSegmentExplainable = (
   otherGiven: TfePresentedView,
   sharedAxis: Axis,
   freeAxis: Axis,
+  freeCoordinates: readonly number[],
   segment: TaggedSegment,
 ): boolean => {
   const { depth } = VIEW_AXES[context.missingView];
@@ -499,12 +527,6 @@ const givenSegmentExplainable = (
     ],
     taggedSegments(given),
   );
-  const freeCoordinates = [
-    ...new Set([
-      ...axisEndpointCoordinates(otherGiven, freeAxis),
-      ...axisEndpointCoordinates(choice, freeAxis),
-    ]),
-  ];
   const choiceUnion = taggedSegments(choice);
   const otherUnion = taggedSegments(otherGiven);
   for (let index = 0; index < parameters.length - 1; index += 1) {
@@ -519,23 +541,24 @@ const givenSegmentExplainable = (
       { diagram: choice, knownAxis: sharedAxis, known1: sShared1, known2: sShared2 },
       { diagram: otherGiven, knownAxis: depth, known1: sDepth1, known2: sDepth2 },
     ] as const;
-    const candidates = [
-      ...freeAxisCandidates(constraining, freeAxis, freeCoordinates, false),
-      ...freeAxisCandidates(constraining, freeAxis, freeCoordinates, true),
-    ];
-    const explainable = candidates.some(([f1, f2]) => {
-      const first = axisValues([[sharedAxis, sShared1], [freeAxis, f1], [depth, sDepth1]]);
-      const second = axisValues([[sharedAxis, sShared2], [freeAxis, f2], [depth, sDepth2]]);
-      return coveredByUnion(
-        viewPoint(context.missingView, first),
-        viewPoint(context.missingView, second),
-        choiceUnion,
-      ) && coveredByUnion(
-        viewPoint(otherGiven.name, first),
-        viewPoint(otherGiven.name, second),
-        otherUnion,
-      );
-    });
+    const explainable = someFreeAxisCandidate(
+      constraining,
+      freeAxis,
+      freeCoordinates,
+      ([f1, f2]) => {
+        const first = axisValues([[sharedAxis, sShared1], [freeAxis, f1], [depth, sDepth1]]);
+        const second = axisValues([[sharedAxis, sShared2], [freeAxis, f2], [depth, sDepth2]]);
+        return coveredByUnion(
+          viewPoint(context.missingView, first),
+          viewPoint(context.missingView, second),
+          choiceUnion,
+        ) && coveredByUnion(
+          viewPoint(otherGiven.name, first),
+          viewPoint(otherGiven.name, second),
+          otherUnion,
+        );
+      },
+    );
     if (!explainable) return false;
   }
   return true;
@@ -553,12 +576,19 @@ const buildContext = (
     ({ name }) => VIEW_AXES[name].u === v || VIEW_AXES[name].v === v,
   );
   if (givenU === undefined || givenV === undefined || givenU === givenV) return null;
+  const { depth } = VIEW_AXES[missingView];
   return {
     missingView,
     givenU,
     givenV,
     unionU: taggedSegments(givenU),
     unionV: taggedSegments(givenV),
+    depthCoordinates: [
+      ...new Set([
+        ...axisEndpointCoordinates(givenU, depth),
+        ...axisEndpointCoordinates(givenV, depth),
+      ]),
+    ],
   };
 };
 
@@ -609,8 +639,16 @@ const analyzeTfeChoiceUncached = (
     { given: context.givenV, other: context.givenU, sharedAxis: v, freeAxis: u },
   ] as const;
   for (const { given, other, sharedAxis, freeAxis } of givenChecks) {
+    const freeCoordinates = [
+      ...new Set([
+        ...axisEndpointCoordinates(other, freeAxis),
+        ...axisEndpointCoordinates(choice, freeAxis),
+      ]),
+    ];
     const unexplained = taggedSegments(given).find(
-      (segment) => !givenSegmentExplainable(context, choice, given, other, sharedAxis, freeAxis, segment),
+      (segment) => !givenSegmentExplainable(
+        context, choice, given, other, sharedAxis, freeAxis, freeCoordinates, segment,
+      ),
     );
     if (unexplained !== undefined) {
       inconsistencies.push({

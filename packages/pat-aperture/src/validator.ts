@@ -10,6 +10,11 @@ import {
   parseSvgViewBox,
 } from "./render.js";
 import {
+  meaningfullyDifferent,
+  passesSilhouetteQualityFloor,
+  silhouetteQualityMetrics,
+} from "./distractors.js";
+import {
   apertureCanContain,
   silhouetteEquivalent,
   type ApertureSolution,
@@ -46,42 +51,6 @@ const complexity = (silhouette: CanonicalSection2D): number =>
     (sum, polygon) => sum + polygon.length + concavityCount(polygon) * 2,
     Math.max(0, silhouette.polygons.length - 1) * 4,
   );
-
-const pointDistance = (a: Vec2, b: Vec2): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const contourDistance = (first: CanonicalSection2D, second: CanonicalSection2D): number => {
-  const a = first.polygons.flatMap((polygon) => polygon);
-  const b = second.polygons.flatMap((polygon) => polygon);
-  if (a.length === 0 || b.length === 0) return Number.POSITIVE_INFINITY;
-  const scale = Math.max(
-    first.bounds.max[0] - first.bounds.min[0],
-    first.bounds.max[1] - first.bounds.min[1],
-    second.bounds.max[0] - second.bounds.min[0],
-    second.bounds.max[1] - second.bounds.min[1],
-    EPS.length,
-  );
-  const directed = (source: readonly Vec2[], target: readonly Vec2[]): number =>
-    Math.max(...source.map((point) => Math.min(...target.map((candidate) => pointDistance(point, candidate))))) / scale;
-  return Math.max(directed(a, b), directed(b, a));
-};
-
-const meaningfullyDifferent = (
-  first: CanonicalSection2D,
-  second: CanonicalSection2D,
-): boolean => {
-  const firstWidth = first.bounds.max[0] - first.bounds.min[0];
-  const firstHeight = first.bounds.max[1] - first.bounds.min[1];
-  const secondWidth = second.bounds.max[0] - second.bounds.min[0];
-  const secondHeight = second.bounds.max[1] - second.bounds.min[1];
-  const widthDifference = Math.abs(secondWidth - firstWidth) / Math.max(firstWidth, secondWidth, EPS.length);
-  const heightDifference = Math.abs(secondHeight - firstHeight) / Math.max(firstHeight, secondHeight, EPS.length);
-  const firstVertices = first.polygons.reduce((sum, polygon) => sum + polygon.length, 0);
-  const secondVertices = second.polygons.reduce((sum, polygon) => sum + polygon.length, 0);
-  return widthDifference >= 0.05
-    || heightDifference >= 0.05
-    || first.polygons.length !== second.polygons.length
-    || firstVertices !== secondVertices
-    || contourDistance(first, second) >= 0.045;
-};
 
 const choicesAreSeparated = (question: ApertureQuestion): boolean => {
   for (let first = 0; first < question.choices.length; first += 1) {
@@ -150,6 +119,42 @@ const pictorialIsShaded = (svg: string): boolean => {
     if (match[1] !== undefined) fills.add(match[1]);
   }
   return fills.size >= 2;
+};
+
+/**
+ * Distractor quality floor (batch 4, audit §6.1): no near-zero-width slit,
+ * pure rectangle, sliver or speck among the wrong choices — those are
+ * eliminable at a glance and teach nothing. The correct silhouette is
+ * held to the same floor by generator preference, not here, so a legacy
+ * object whose every projection is slit-like fails through its
+ * distractors rather than being unanswerable.
+ */
+const distractorsClearQualityFloor = (question: ApertureQuestion): boolean =>
+  question.choices.every((choice, index) =>
+    index === question.correctChoiceIndex
+    || passesSilhouetteQualityFloor(choice.silhouette));
+
+/**
+ * Batch-4 metadata contract: featureCount/templateFamily for vocabulary
+ * statistics, and distractorKinds aligned with choices (null exactly at
+ * the correct index, matching each distractor's recorded kind). Questions
+ * generated before batch 4 lack these fields and must be regenerated.
+ */
+const batch4MetadataIsConsistent = (question: ApertureQuestion): boolean => {
+  const { featureCount, templateFamily, distractorKinds, entryDirection, inversion } =
+    question.metadata;
+  if (typeof featureCount !== "number" || featureCount < 1) return false;
+  if (templateFamily !== "keyhole" && templateFamily !== "legacy"
+    && templateFamily !== "rich" && templateFamily !== "advanced") return false;
+  if (typeof entryDirection !== "string" || typeof inversion !== "boolean") return false;
+  if (!Array.isArray(distractorKinds)
+    || distractorKinds.length !== question.choices.length) return false;
+  return question.choices.every((choice, index) => {
+    const kind = distractorKinds[index];
+    if (index === question.correctChoiceIndex) return kind === null;
+    return typeof kind === "string"
+      && choice.distractorReason?.details?.kind === kind;
+  });
 };
 
 const pictorialSpinIsRecorded = (question: ApertureQuestion): boolean => {
@@ -264,6 +269,18 @@ export const validateApertureQuestion = (
     check("pictorial-spin-visibility", pictorialSpinIsRecorded(question), {
       pictorialSpin: question.metadata.pictorialSpin,
       pictorialDecisiveVisibility: question.metadata.pictorialDecisiveVisibility,
+    }),
+    check("distractor-quality-floor", distractorsClearQualityFloor(question), {
+      metrics: question.choices.map((choice, index) => index === question.correctChoiceIndex
+        ? null
+        : silhouetteQualityMetrics(choice.silhouette)),
+    }),
+    check("batch4-metadata", batch4MetadataIsConsistent(question), {
+      featureCount: question.metadata.featureCount,
+      templateFamily: question.metadata.templateFamily,
+      distractorKinds: question.metadata.distractorKinds,
+      entryDirection: question.metadata.entryDirection,
+      inversion: question.metadata.inversion,
     }),
   ];
   return {

@@ -867,7 +867,15 @@ exactly one of each, the same index. Solvers never read
 detect a zero-solution Aperture question — use `PatEngine.validateAsync`
 (CLI validate and batch generation already do).
 
-Harder bands use richer multi-feature source geometry and higher projection complexity.
+Batch 4 (2026-12-30): vocabulary returns to base + 1-3 features (keyhole
+template library K01-K06; advanced 4-6-feature composites capped at ~19% of
+the pool at d4/d5, 0% at d1/d2). Distractors are semantic near-misses
+(protrusion added/removed, feature shift, single-parameter proportion,
+true non-principal silhouette, wrong projection, concavity), each proven
+by the solver neither equivalent nor containing; mirror/rotation variants
+are never distractors. Entry direction covers all 6 principal directions
+(3 standard + 3 inversion), presentation rotation is randomized, and
+distractor quality floors ban slit/rectangle-only silhouettes.
 
 Shared display scale (Aperture, TFE, Form): prompt/given and all choices in
 one question use model units as SVG units (`data-display-scale="1"`) with an
@@ -894,6 +902,13 @@ shared-axis extent alignment, bidirectional segment correspondence, and an
 exact orthogonal-solid SAT check for axis-aligned views. Every distractor
 must carry a named inconsistency reason; slanted/curved views get
 correspondence checks only (necessary, not sufficient).
+
+Batch 4 (2026-12-30): cylinder bosses, vertical/horizontal through-holes,
+wedges and rounded edges are in the generation vocabulary, including a
+diagonal composite (flat plate + back-left through-hole + front-right
+underside boss). Curved-view solver judgment remains correspondence-based
+(necessary, not sufficient); admission filtering rejects any candidate the
+solver cannot refute, so emitted distractors all carry named reasons.
 
 Batch 3 (2026-12-30): shared geometry precision. Hidden-line classification
 computes exact visible intervals per logical edge (affine half-plane/depth
@@ -928,7 +943,12 @@ Decision (2026-12-30): half-holes are supported with precise semantics — a
 punch may sit on a fold line / folded edge, so only a half-circle is punched
 while folded; unfolding mirror-completes it into a complete round hole. The
 final answer pattern contains complete holes only, never half-holes.
-Implementation is batch 4; until then punches stay at grid centers.
+Implemented in batch 4 (2026-12-30) together with partial folds (corner
+partial diagonals, extent-limited strip folds) and peel-back folds
+(top-layer-only reverse folds with layer-stack semantics). The solver
+reverse-unfolds a layer-token stack, so peel-back does not invent mirror
+holes; completed half-holes may sit between grid centers, always rendered
+as complete round holes in choices.
 
 Batch 2 (2026-12-30): the independent solver reverse-unfolds from the
 presented fold sequence + punch positions only (footprint-aware preimages,
@@ -944,7 +964,14 @@ sparse supported voxel coordinates + painted exposed faces
 
 Painting convention:
 
-> all exposed faces are painted except the bottom resting surface.
+> all exposed faces are painted except the bottom face of any cube, which
+> is never painted — grounded, stacked, or floating alike (Research §9.3).
+
+Batch 4 (2026-12-30): floating cubes (Research §9.2: held by a single side
+face, nothing beneath; edge/corner contact alone is not a connection) are
+generated at every band above d1, with single-cube ablation (add/remove,
+exact picture-signature criterion) extending the batch-1 column ablation so
+no hidden cube is non-essential.
 
 ## 16.6 Form Development
 
@@ -960,9 +987,14 @@ Batch 2 (2026-12-30): fold convention is **fold into the screen, printed
 side out** (interior on the unprinted side; the outward-fold mirror is
 rejected). The independent solver reconstructs foldability from net
 geometry + presented choice vertices only (face congruence with orientation,
-hinge gluing, closed oriented surface, chirality). Patterns are not solver
-input yet: patterned questions fail closed, and achiral mirrors genuinely
-fold, so mirror distractors require patterns first (batch 4).
+hinge gluing, closed oriented surface, chirality). Batch 4 (2026-12-30): face patterns (shaded, half/diagonal-shaded, stripes,
+dot, label) are defined in face-local anchor coordinates and rendered
+through the same local frame in net and choices; the solver judges pattern
+identity, orientation and chirality, so mirror / pattern-swap /
+pattern-orientation distractors are solver-refuted. Seven solid families
+(cube, triangular prism, square pyramid, trapezoidal prism, house prism,
+profile prism, concave composite) are produced from spanning-tree-sampled
+nets; deformation candidates are planarity-checked.
 
 ---
 

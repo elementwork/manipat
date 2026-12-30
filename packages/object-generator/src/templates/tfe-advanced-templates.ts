@@ -75,6 +75,38 @@ const translatedCylinder = (
   return kernel.translate(oriented, translation);
 };
 
+/**
+ * X/Z profile of a block whose top-right long edge is rounded with a
+ * quarter-circle of the given radius (16 arc chords). The arc is tangent
+ * to the top face at x = width/2 - radius and to the right face at
+ * z = height/2 - radius; the smooth tangent transitions draw no line,
+ * so the top and end views read as full-extent rectangles and only the
+ * front view shows the arc itself.
+ */
+const roundedEdgeProfile = (
+  width: number,
+  height: number,
+  radius: number,
+): readonly Vec2[] => {
+  const centerX = width / 2 - radius;
+  const centerZ = height / 2 - radius;
+  const points: Vec2[] = [
+    [-width / 2, -height / 2],
+    [width / 2, -height / 2],
+    [width / 2, centerZ],
+  ];
+  const arcSteps = 16;
+  for (let step = 1; step < arcSteps; step += 1) {
+    const angle = (step / arcSteps) * (Math.PI / 2);
+    points.push([
+      dimension(centerX + radius * Math.cos(angle)),
+      dimension(centerZ + radius * Math.sin(angle)),
+    ]);
+  }
+  points.push([centerX, height / 2], [-width / 2, height / 2]);
+  return points;
+};
+
 /** Gabled envelope with an upper pocket and offset longitudinal rib. */
 const gabledPocketRib = (context: TemplateContext): GeneratedSolid => {
   const { kernel, random } = context;
@@ -261,7 +293,7 @@ const crossedRibsDualPocket = (context: TemplateContext): GeneratedSolid => {
   ], kernel.difference(onceCut, secondPocket));
 };
 
-/** Chamfered block with a low-segment cylindrical bore and stepped top. */
+/** Chamfered block with a cylindrical through-bore and stepped top. */
 const boreAndStep = (context: TemplateContext): GeneratedSolid => {
   const { kernel, random } = context;
   const width = dimension(random.float(62, 72));
@@ -324,6 +356,246 @@ const roofChannelTower = (context: TemplateContext): GeneratedSolid => {
   ], kernel.union([cut, towerSolid, shoulderSolid]));
 };
 
+/**
+ * Diagonal plate composite (batch 4): a flat plate with a vertical
+ * cylinder through-hole in the back-left quadrant, a vertical cylinder
+ * boss hanging below the plate in the front-right quadrant, and a rib on
+ * top in the front-left quadrant. This is the same complexity class as
+ * published DAT teaching examples (plate + hole + boss placed diagonally,
+ * told apart by solid versus dashed lines) with original randomized
+ * proportions: the hole reads as a solid circle in the top view and
+ * dashed walls in front/end, the under-plate boss as a dashed circle in
+ * the top view and solid walls below the plate in front/end.
+ */
+const diagonalPlateHoleBoss = (context: TemplateContext): GeneratedSolid => {
+  const { kernel, random } = context;
+  const size: Vec3 = [dimension(random.float(76, 86)), dimension(random.float(56, 64)), dimension(random.float(14, 18))];
+  const holeRadius = dimension(random.float(8, 10));
+  const holeOffset: Vec3 = [dimension(random.float(-26, -20)), dimension(random.float(12, 16)), 0];
+  const bossRadius = dimension(random.float(9.5, 11));
+  const bossHeight = dimension(random.float(16, 22));
+  const bossOffset: Vec3 = [
+    dimension(random.float(20, 25)),
+    dimension(random.float(-15, -12)),
+    -size[2] / 2 - bossHeight / 2 + 2,
+  ];
+  const rib: Vec3 = [dimension(random.float(22, 28)), dimension(random.float(10, 14)), dimension(random.float(10, 14))];
+  const ribOffset: Vec3 = [
+    dimension(random.float(-22, -17)),
+    dimension(random.float(-20, -16)),
+    size[2] / 2 + rib[2] / 2 - 2,
+  ];
+  using body = kernel.cube(size, true);
+  using hole = translatedCylinder(kernel, size[2] + 12, holeRadius, holeOffset, [0, 0, 0], 32);
+  using cut = kernel.difference(body, hole);
+  using boss = translatedCylinder(kernel, bossHeight, bossRadius, bossOffset, [0, 0, 0], 32);
+  using joined = kernel.union([cut, boss]);
+  using ribSolid = translatedCube(kernel, rib, ribOffset);
+  return result(context, "TFE19-diagonal-plate-hole-boss", [
+    operation("plate", "base", "body", [], { size }),
+    operation("hole", "subtract", "through-hole", ["plate"], { radius: holeRadius, axis: "z", offset: holeOffset }),
+    operation("boss", "union", "cylinder-boss", ["plate", "hole"], { radius: bossRadius, height: bossHeight, axis: "z", offset: bossOffset }),
+    operation("rib", "union", "rib", ["plate", "hole", "boss"], { size: rib, offset: ribOffset }),
+  ], kernel.union([joined, ribSolid]));
+};
+
+/** Plate with a wedge on the left, a through-hole and a cylinder boss on the right. */
+const wedgeHoleBossPlate = (context: TemplateContext): GeneratedSolid => {
+  const { kernel, random } = context;
+  const size: Vec3 = [dimension(random.float(78, 88)), dimension(random.float(54, 62)), dimension(random.float(16, 20))];
+  const wedgeLeft = dimension(random.float(-35, -30));
+  const wedgeRight = dimension(random.float(-8, -2));
+  const wedgeHeight = dimension(random.float(20, 27));
+  const wedgeDepth = dimension(random.float(32, 40));
+  const wedgeBaseZ = size[2] / 2 - 2;
+  const profile: readonly Vec2[] = [
+    [wedgeLeft, wedgeBaseZ],
+    [wedgeRight, wedgeBaseZ],
+    [wedgeRight, wedgeBaseZ + wedgeHeight],
+  ];
+  const wedgeOffset: Vec3 = [0, dimension(random.float(0, 5)), 0];
+  const holeRadius = dimension(random.float(7.5, 9.5));
+  const holeOffset: Vec3 = [dimension(random.float(22, 28)), dimension(random.float(12, 17)), 0];
+  const bossRadius = dimension(random.float(8.5, 10.5));
+  const bossHeight = dimension(random.float(14, 20));
+  const bossOffset: Vec3 = [
+    dimension(random.float(20, 26)),
+    dimension(random.float(-16, -12)),
+    size[2] / 2 + bossHeight / 2 - 2,
+  ];
+  using body = kernel.cube(size, true);
+  using wedge = profilePrismY(kernel, profile, wedgeDepth, wedgeOffset);
+  using joined = kernel.union([body, wedge]);
+  using hole = translatedCylinder(kernel, size[2] + 12, holeRadius, holeOffset, [0, 0, 0], 32);
+  using cut = kernel.difference(joined, hole);
+  using boss = translatedCylinder(kernel, bossHeight, bossRadius, bossOffset, [0, 0, 0], 32);
+  return result(context, "TFE20-wedge-hole-boss-plate", [
+    operation("plate", "base", "body", [], { size }),
+    operation("wedge", "union", "wedge", ["plate"], { profile, depth: wedgeDepth, offset: wedgeOffset }),
+    operation("hole", "subtract", "through-hole", ["plate", "wedge"], { radius: holeRadius, axis: "z", offset: holeOffset }),
+    operation("boss", "union", "cylinder-boss", ["plate", "wedge", "hole"], { radius: bossRadius, height: bossHeight, axis: "z", offset: bossOffset }),
+  ], kernel.union([cut, boss]));
+};
+
+/** Rounded-edge body with a front pocket, a corner notch and a cylinder boss. */
+const roundedEdgeBossPocket = (context: TemplateContext): GeneratedSolid => {
+  const { kernel, random } = context;
+  const width = dimension(random.float(70, 80));
+  const height = dimension(random.float(42, 52));
+  const depth = dimension(random.float(48, 58));
+  const radius = dimension(random.float(14, 20));
+  const profile = roundedEdgeProfile(width, height, radius);
+  const pocket: Vec3 = [dimension(random.float(16, 22)), dimension(random.float(16, 22)), dimension(random.float(14, 20))];
+  const pocketOffset: Vec3 = [
+    dimension(random.float(8, 14)),
+    -depth / 2 + pocket[1] / 2 - 1,
+    dimension(random.float(-12, -7)),
+  ];
+  const notch: Vec3 = [dimension(random.float(14, 18)), dimension(random.float(16, 20)), dimension(random.float(12, 16))];
+  const notchOffset: Vec3 = [
+    -width / 2 + notch[0] / 2 - 1,
+    depth / 2 - notch[1] / 2 + 1,
+    height / 2 - notch[2] / 2 + 1,
+  ];
+  const bossRadius = dimension(random.float(8, 10.5));
+  const bossHeight = dimension(random.float(15, 21));
+  const bossOffset: Vec3 = [
+    dimension(random.float(-24, -19)),
+    dimension(random.float(-12, -7)),
+    height / 2 + bossHeight / 2 - 2,
+  ];
+  using body = profilePrismY(kernel, profile, depth);
+  using pocketSolid = translatedCube(kernel, pocket, pocketOffset);
+  using onceCut = kernel.difference(body, pocketSolid);
+  using notchSolid = translatedCube(kernel, notch, notchOffset);
+  using twiceCut = kernel.difference(onceCut, notchSolid);
+  using boss = translatedCylinder(kernel, bossHeight, bossRadius, bossOffset, [0, 0, 0], 32);
+  return result(context, "TFE21-rounded-edge-boss-pocket", [
+    operation("body", "extrude", "rounded-edge", [], { profile, depth, radius }),
+    operation("pocket", "subtract", "pocket", ["body"], { size: pocket, offset: pocketOffset }),
+    operation("notch", "subtract", "notch", ["body", "pocket"], { size: notch, offset: notchOffset }),
+    operation("boss", "union", "cylinder-boss", ["body", "pocket", "notch"], { radius: bossRadius, height: bossHeight, axis: "z", offset: bossOffset }),
+  ], kernel.union([twiceCut, boss]));
+};
+
+/** Block with a horizontal cylinder boss on the front face, a vertical through-hole and a top step. */
+const horizontalBossHoleBlock = (context: TemplateContext): GeneratedSolid => {
+  const { kernel, random } = context;
+  const size: Vec3 = [dimension(random.float(72, 82)), dimension(random.float(48, 56)), dimension(random.float(42, 52))];
+  const bossRadius = dimension(random.float(9, 11));
+  const bossLength = dimension(random.float(18, 24));
+  const bossOffset: Vec3 = [
+    dimension(random.float(-24, -18)),
+    -size[1] / 2 - bossLength / 2 + 3,
+    dimension(random.float(2, 7)),
+  ];
+  const holeRadius = dimension(random.float(7.5, 9.5));
+  const holeOffset: Vec3 = [dimension(random.float(18, 24)), dimension(random.float(8, 14)), 0];
+  const step: Vec3 = [dimension(random.float(20, 26)), dimension(random.float(16, 22)), dimension(random.float(11, 15))];
+  const stepOffset: Vec3 = [
+    dimension(random.float(-14, -8)),
+    dimension(random.float(6, 11)),
+    size[2] / 2 + step[2] / 2 - 2,
+  ];
+  using body = kernel.cube(size, true);
+  using boss = translatedCylinder(kernel, bossLength, bossRadius, bossOffset, [90, 0, 0], 32);
+  using joined = kernel.union([body, boss]);
+  using hole = translatedCylinder(kernel, size[2] + 12, holeRadius, holeOffset, [0, 0, 0], 32);
+  using cut = kernel.difference(joined, hole);
+  using stepSolid = translatedCube(kernel, step, stepOffset);
+  return result(context, "TFE22-horizontal-boss-hole-block", [
+    operation("body", "base", "body", [], { size }),
+    operation("boss", "union", "cylinder-boss", ["body"], { radius: bossRadius, height: bossLength, axis: "y", offset: bossOffset }),
+    operation("hole", "subtract", "through-hole", ["body", "boss"], { radius: holeRadius, axis: "z", offset: holeOffset }),
+    operation("step", "union", "step", ["body", "boss", "hole"], { size: step, offset: stepOffset }),
+  ], kernel.union([cut, stepSolid]));
+};
+
+/** Block with a through-hole along X, a wedge on top and a corner notch. */
+const axialHoleWedgeBlock = (context: TemplateContext): GeneratedSolid => {
+  const { kernel, random } = context;
+  const size: Vec3 = [dimension(random.float(70, 80)), dimension(random.float(50, 58)), dimension(random.float(40, 50))];
+  const holeRadius = dimension(random.float(8, 9.5));
+  const holeOffset: Vec3 = [0, dimension(random.float(-13, -8)), dimension(random.float(-10, -7))];
+  const wedgeLeft = dimension(random.float(-33, -28));
+  const wedgeRight = dimension(random.float(2, 8));
+  const wedgeHeight = dimension(random.float(16, 22));
+  const wedgeDepth = dimension(random.float(30, 36));
+  const wedgeBaseZ = size[2] / 2 - 2;
+  const profile: readonly Vec2[] = [
+    [wedgeLeft, wedgeBaseZ],
+    [wedgeRight, wedgeBaseZ],
+    [wedgeRight, wedgeBaseZ + wedgeHeight],
+  ];
+  const wedgeOffset: Vec3 = [0, dimension(random.float(0, 5)), 0];
+  const notch: Vec3 = [dimension(random.float(15, 20)), dimension(random.float(16, 20)), dimension(random.float(13, 17))];
+  const notchOffset: Vec3 = [
+    size[0] / 2 - notch[0] / 2 + 1,
+    -size[1] / 2 + notch[1] / 2 - 1,
+    size[2] / 2 - notch[2] / 2 + 1,
+  ];
+  using body = kernel.cube(size, true);
+  using hole = translatedCylinder(kernel, size[0] + 12, holeRadius, holeOffset, [0, 90, 0], 32);
+  using cut = kernel.difference(body, hole);
+  using wedge = profilePrismY(kernel, profile, wedgeDepth, wedgeOffset);
+  using joined = kernel.union([cut, wedge]);
+  using notchSolid = translatedCube(kernel, notch, notchOffset);
+  return result(context, "TFE23-axial-hole-wedge-block", [
+    operation("body", "base", "body", [], { size }),
+    operation("hole", "subtract", "through-hole", ["body"], { radius: holeRadius, axis: "x", offset: holeOffset }),
+    operation("wedge", "union", "wedge", ["body", "hole"], { profile, depth: wedgeDepth, offset: wedgeOffset }),
+    operation("notch", "subtract", "notch", ["body", "hole", "wedge"], { size: notch, offset: notchOffset }),
+  ], kernel.difference(joined, notchSolid));
+};
+
+/**
+ * Rounded-edge body with a wedge at the back-left, a vertical
+ * through-hole at the front-left and a low front-right notch. (A
+ * horizontal half-cylinder ridge was tried first and dropped: its
+ * silhouette generator line projects into the interior of the top view
+ * with no corresponding drawn line, so the correspondence solver rightly
+ * rejects the correct view.)
+ */
+const roundedWedgeHoleBlock = (context: TemplateContext): GeneratedSolid => {
+  const { kernel, random } = context;
+  const width = dimension(random.float(80, 90));
+  const height = dimension(random.float(36, 44));
+  const depth = dimension(random.float(54, 62));
+  const radius = dimension(random.float(12, 17));
+  const profile = roundedEdgeProfile(width, height, radius);
+  const wedgeLeft = dimension(random.float(-34, -30));
+  const wedgeRight = dimension(random.float(-10, -5));
+  const wedgeHeight = dimension(random.float(16, 22));
+  const wedgeDepth = dimension(random.float(20, 24));
+  const wedgeBaseZ = height / 2 - 2;
+  const wedgeProfile: readonly Vec2[] = [
+    [wedgeLeft, wedgeBaseZ],
+    [wedgeRight, wedgeBaseZ],
+    [wedgeRight, wedgeBaseZ + wedgeHeight],
+  ];
+  const wedgeOffset: Vec3 = [0, dimension(random.float(11, 14)), 0];
+  const holeRadius = dimension(random.float(7.5, 9));
+  const holeOffset: Vec3 = [dimension(random.float(-25, -20)), dimension(random.float(-17, -13)), 0];
+  const notch: Vec3 = [dimension(random.float(15, 20)), dimension(random.float(16, 20)), dimension(random.float(11, 13))];
+  const notchOffset: Vec3 = [
+    width / 2 - notch[0] / 2 + 1,
+    -depth / 2 + notch[1] / 2 - 1,
+    dimension(random.float(-11, -8)),
+  ];
+  using body = profilePrismY(kernel, profile, depth);
+  using wedge = profilePrismY(kernel, wedgeProfile, wedgeDepth, wedgeOffset);
+  using joined = kernel.union([body, wedge]);
+  using hole = translatedCylinder(kernel, height + 12, holeRadius, holeOffset, [0, 0, 0], 32);
+  using cut = kernel.difference(joined, hole);
+  using notchSolid = translatedCube(kernel, notch, notchOffset);
+  return result(context, "TFE24-rounded-wedge-hole-block", [
+    operation("body", "extrude", "rounded-edge", [], { profile, depth, radius }),
+    operation("wedge", "union", "wedge", ["body"], { profile: wedgeProfile, depth: wedgeDepth, offset: wedgeOffset }),
+    operation("hole", "subtract", "through-hole", ["body", "wedge"], { radius: holeRadius, axis: "z", offset: holeOffset }),
+    operation("notch", "subtract", "notch", ["body", "wedge", "hole"], { size: notch, offset: notchOffset }),
+  ], kernel.difference(cut, notchSolid));
+};
+
 const template = (
   id: string,
   instantiate: (context: TemplateContext) => GeneratedSolid,
@@ -339,4 +611,10 @@ export const TFE_ADVANCED_TEMPLATES: readonly ObjectTemplate[] = Object.freeze([
   template("TFE12-crossed-ribs-dual-pocket", crossedRibsDualPocket),
   template("TFE13-bore-and-step", boreAndStep),
   template("TFE14-roof-channel-tower", roofChannelTower),
+  template("TFE19-diagonal-plate-hole-boss", diagonalPlateHoleBoss),
+  template("TFE20-wedge-hole-boss-plate", wedgeHoleBossPlate),
+  template("TFE21-rounded-edge-boss-pocket", roundedEdgeBossPocket),
+  template("TFE22-horizontal-boss-hole-block", horizontalBossHoleBlock),
+  template("TFE23-axial-hole-wedge-block", axialHoleWedgeBlock),
+  template("TFE24-rounded-wedge-hole-block", roundedWedgeHoleBlock),
 ]);

@@ -1,5 +1,5 @@
 import type { ValidationCheck } from "@manipat/core";
-import { passesColumnAblation } from "./ablation.js";
+import { passesColumnAblation, passesCubeAblation } from "./ablation.js";
 import { visibleVoxelFaces } from "./render.js";
 import { solveCubeStructure } from "./solver.js";
 import type { CubeCountingQuestion, CubeCountingValidationResult } from "./types.js";
@@ -54,9 +54,31 @@ export const validateCubeCountingQuestion = (
   const isCenteredWindow = sortedChoices.length === 5
     && sortedChoices.every((choice, index) => choice === correct - 2 + index);
   const svgPolygonCount = question.prompt.figure.svg.match(/<polygon\b/gu)?.length ?? 0;
+  const figure = question.prompt.figure;
+  const metadataFloating = question.metadata.floatingCount;
   const checks = [
+    // Face-adjacency connectivity: a cube touching the structure only
+    // along an edge or a corner is not connected (Research §9.3).
     check("connected", structure.isConnected()),
+    check("grounded", structure.hasGroundCube()),
+    // Every cube is grounded, rests on the cube below, or floats
+    // attached by a side face with nothing beneath (Research §9.2).
+    // Floating cubes are valid; detached or top-hanging cubes are not.
     check("supported", structure.isSupported()),
+    check(
+      "floating-side-attached",
+      structure.floatingCubes().every(
+        ({ x, y, z }) => structure.sideNeighbors(x, y, z).length > 0,
+      ) && structure.unsupportedCubes().length === 0,
+    ),
+    // Bottom face of any cube is never painted (Research §9.3),
+    // including a floating cube's exposed underside.
+    check("painting-convention", figure.paintingConvention === "exposed-except-bottom"),
+    check(
+      "floating-count-consistent",
+      (figure.floatingCount === undefined || figure.floatingCount === structure.floatingCount)
+        && (metadataFloating === undefined || metadataFloating === structure.floatingCount),
+    ),
     check("irregular-footprint", footprint.hasGap && footprint.density <= 0.9),
     check("height-variation", footprint.distinctHeights >= 2),
     check("target-range", target >= 1 && target <= 5),
@@ -78,8 +100,16 @@ export const validateCubeCountingQuestion = (
     // left in the file leaks hidden geometry to anyone inspecting the SVG.
     check("svg-visible-face-count", svgPolygonCount === visibleVoxelFaces(structure).length),
     // No whole column may be removable/addable (inside the footprint
-    // bounding box) without changing the silhouette while counts change.
+    // bounding box) without changing the rendered picture while counts change.
     check("no-hidden-column-ablation", passesColumnAblation(structure)),
+    // Same at single-cube granularity, which is what floating cubes
+    // need: no occluded non-essential cube (floating or otherwise) may
+    // be removable, and no hidden cube — in particular no hidden
+    // side-attached floating cube beside a tower — may be addable
+    // inside the bounding box, without changing the rendered picture while
+    // counts change. Structurally necessary hidden cubes are exempt
+    // (removing one leaves an invalid figure; see ablation.ts).
+    check("no-hidden-cube-ablation", passesCubeAblation(structure)),
   ];
   return { passed: checks.every(({ passed }) => passed), checks, matchingChoiceIndices: matches };
 };
