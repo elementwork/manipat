@@ -1,4 +1,5 @@
 export * from "./adjacency.js";
+export * from "./difficulty.js";
 export * from "./generator.js";
 export * from "./nets.js";
 export * from "./patterns.js";

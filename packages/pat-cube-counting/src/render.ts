@@ -129,21 +129,93 @@ const faceCellTriangles = (
   ];
 };
 
-/** All exposed camera-facing faces, far-to-near painter order. */
-export const exposedVoxelFaces = (structure: VoxelStructure): readonly VoxelFace[] =>
-  structure.coordinates().flatMap((cube) =>
-    (["top", "x-max", "y-max"] as const)
-      .filter((kind) => isExposed(structure, cube, kind))
-      .map((kind) => ({
-        cube,
-        kind,
-        polygon: facePolygon(cube, kind),
-        depth: faceDepth(cube, kind),
-      })))
-    .sort((a, b) => a.depth - b.depth);
+// Numeric encodings (grid coordinates are small integers): a point
+// (a, b) becomes one integer, a triangle/segment a packed integer.
+// Cell and segment ids depend only on (a, b, kind), a tiny domain, so
+// they are cached across calls: ablation candidate checks evaluate
+// many nearby structures and would otherwise rebuild the same
+// triangles and string keys for every candidate.
+const pointId = ([u, v]: GridPoint): number => (u + 512) * 1024 + (v + 512);
+
+const triangleId = (triangle: readonly [GridPoint, GridPoint, GridPoint]): number => {
+  const ids = triangle.map(pointId).sort((p, q) => p - q);
+  return ((ids[0] as number) * 1048576 + (ids[1] as number)) * 1048576 + (ids[2] as number);
+};
+
+interface FaceCellGeometry {
+  readonly cellIds: readonly [number, number];
+  /** Visible stroke segment ids per cell (rhombus edges, no diagonal). */
+  readonly segmentIds: readonly (readonly number[])[];
+}
+
+const faceCellGeometryCache = new Map<string, FaceCellGeometry>();
+
+const faceCellGeometry = (cube: CubeCoordinate, kind: VoxelFaceKind): FaceCellGeometry => {
+  const key = `${cube.x - cube.y},${cube.x + cube.y - 2 * cube.z},${kind}`;
+  const cached = faceCellGeometryCache.get(key);
+  if (cached !== undefined) return cached;
+  const triangles = faceCellTriangles(cube, kind);
+  const cellIds = triangles.map(triangleId) as unknown as readonly [number, number];
+  const segmentIds = triangles.map((triangle, index) => {
+    const other = triangles[1 - index] as readonly [GridPoint, GridPoint, GridPoint];
+    const trianglePointIds = triangle.map(pointId);
+    const diagonalPoints = new Set(
+      other.map(pointId).filter((id) => trianglePointIds.includes(id)),
+    );
+    const edges: readonly (readonly [number, number])[] = [
+      [trianglePointIds[0] as number, trianglePointIds[1] as number],
+      [trianglePointIds[1] as number, trianglePointIds[2] as number],
+      [trianglePointIds[2] as number, trianglePointIds[0] as number],
+    ];
+    return edges
+      .filter(([p, q]) => !(diagonalPoints.has(p) && diagonalPoints.has(q)))
+      .map(([p, q]) => Math.min(p, q) * 1048576 + Math.max(p, q));
+  });
+  const geometry: FaceCellGeometry = { cellIds, segmentIds };
+  if (faceCellGeometryCache.size >= 4096) faceCellGeometryCache.clear();
+  faceCellGeometryCache.set(key, geometry);
+  return geometry;
+};
+
+/** The two silhouette cell ids a face covers (integer form of the cell keys). */
+export const voxelFaceCellIds = (
+  cube: CubeCoordinate,
+  kind: VoxelFaceKind,
+): readonly [number, number] => faceCellGeometry(cube, kind).cellIds;
+
+export interface VoxelFaceRef {
+  readonly cube: CubeCoordinate;
+  readonly kind: VoxelFaceKind;
+  readonly depth: number;
+}
+
+const FACE_KINDS = ["top", "x-max", "y-max"] as const;
 
 /**
- * Exposed faces that are not completely covered by nearer faces.
+ * All exposed camera-facing faces as light refs (no polygons),
+ * far-to-near painter order. Depth is x + y + z + 2 for every kind
+ * (see faceDepth), so painter order is depth order with the
+ * coordinate/kind order breaking ties, exactly as exposedVoxelFaces.
+ */
+const exposedVoxelFaceRefs = (structure: VoxelStructure): readonly VoxelFaceRef[] =>
+  structure.coordinates().flatMap((cube) =>
+    FACE_KINDS
+      .filter((kind) => isExposed(structure, cube, kind))
+      .map((kind) => ({ cube, kind, depth: faceDepth(cube, kind) })))
+    .sort((a, b) => a.depth - b.depth);
+
+/** All exposed camera-facing faces, far-to-near painter order. */
+export const exposedVoxelFaces = (structure: VoxelStructure): readonly VoxelFace[] =>
+  exposedVoxelFaceRefs(structure).map(({ cube, kind, depth }) => ({
+    cube,
+    kind,
+    polygon: facePolygon(cube, kind),
+    depth,
+  }));
+
+/**
+ * Exposed faces that are not completely covered by nearer faces, as
+ * light refs in painter order.
  *
  * A face whose two silhouette cells are both also covered by nearer exposed
  * faces contributes nothing to the rendered image; emitting it anyway would
@@ -152,27 +224,45 @@ export const exposedVoxelFaces = (structure: VoxelStructure): readonly VoxelFace
  * the nearer face paints over the covered cell, and the visible remainder
  * plus its stroke are part of the line art.
  */
-export const visibleVoxelFaces = (structure: VoxelStructure): readonly VoxelFace[] => {
-  const exposed = exposedVoxelFaces(structure);
-  const nearestDepthByCell = new Map<string, number>();
+export const visibleVoxelFaceRefs = (
+  structure: VoxelStructure,
+): readonly VoxelFaceRef[] => {
+  const exposed = exposedVoxelFaceRefs(structure);
+  const nearestDepthByCell = new Map<number, number>();
   for (const face of exposed) {
-    for (const cellKey of voxelFaceCellKeys(face.cube, face.kind)) {
-      const nearest = nearestDepthByCell.get(cellKey);
+    for (const cellId of voxelFaceCellIds(face.cube, face.kind)) {
+      const nearest = nearestDepthByCell.get(cellId);
       if (nearest === undefined || face.depth > nearest) {
-        nearestDepthByCell.set(cellKey, face.depth);
+        nearestDepthByCell.set(cellId, face.depth);
       }
     }
   }
   return exposed.filter((face) =>
-    voxelFaceCellKeys(face.cube, face.kind).some(
-      (cellKey) => (nearestDepthByCell.get(cellKey) ?? Number.NEGATIVE_INFINITY) <= face.depth,
+    voxelFaceCellIds(face.cube, face.kind).some(
+      (cellId) => (nearestDepthByCell.get(cellId) ?? Number.NEGATIVE_INFINITY) <= face.depth,
     ));
 };
+
+/** Exposed faces that are not completely covered by nearer faces. */
+export const visibleVoxelFaces = (structure: VoxelStructure): readonly VoxelFace[] =>
+  visibleVoxelFaceRefs(structure).map(({ cube, kind, depth }) => ({
+    cube,
+    kind,
+    polygon: facePolygon(cube, kind),
+    depth,
+  }));
+
+/** Keys ("x,y,z") of cubes with at least one visible camera face. */
+export const visibleVoxelCubeKeys = (
+  structure: VoxelStructure,
+): ReadonlySet<string> => new Set(
+  visibleVoxelFaceRefs(structure).map(({ cube }) => `${cube.x},${cube.y},${cube.z}`),
+);
 
 /** Silhouette of the structure as a set of exact triangular cell keys. */
 export const voxelSilhouetteCellKeys = (structure: VoxelStructure): ReadonlySet<string> => {
   const cells = new Set<string>();
-  for (const face of exposedVoxelFaces(structure)) {
+  for (const face of exposedVoxelFaceRefs(structure)) {
     for (const cellKey of voxelFaceCellKeys(face.cube, face.kind)) cells.add(cellKey);
   }
   return cells;
@@ -194,49 +284,21 @@ export const voxelSilhouetteCellKeys = (structure: VoxelStructure): ReadonlySet<
  * distinguishable in the picture and must not be treated as hidden.
  */
 export const voxelPictureSignature = (structure: VoxelStructure): string => {
-  // Numeric encodings (grid coordinates are small integers): a point
-  // (a, b) becomes one integer, a triangle/segment a packed integer.
-  // This runs inside ablation candidate checks, so it avoids building
-  // string keys per face.
-  const pointId = ([u, v]: GridPoint): number => (u + 512) * 1024 + (v + 512);
-  const triangleId = (triangle: readonly [GridPoint, GridPoint, GridPoint]): number => {
-    const ids = triangle.map(pointId).sort((p, q) => p - q);
-    return ((ids[0] as number) * 1048576 + (ids[1] as number)) * 1048576 + (ids[2] as number);
-  };
-  // Last face in painter order covering a cell is the one seen there.
-  const topFaceByCell = new Map<number, VoxelFace>();
-  for (const face of exposedVoxelFaces(structure)) {
-    for (const triangle of faceCellTriangles(face.cube, face.kind)) {
-      topFaceByCell.set(triangleId(triangle), face);
-    }
+  // Last face in painter order covering a cell is the one seen there;
+  // its rhombus edges for that cell are the visible strokes.
+  const topSegmentsByCell = new Map<number, readonly number[]>();
+  for (const face of exposedVoxelFaceRefs(structure)) {
+    const geometry = faceCellGeometry(face.cube, face.kind);
+    geometry.cellIds.forEach((cellId, index) => {
+      topSegmentsByCell.set(cellId, geometry.segmentIds[index] as readonly number[]);
+    });
   }
   const segments = new Set<number>();
-  for (const [cell, face] of topFaceByCell) {
-    const triangles = faceCellTriangles(face.cube, face.kind);
-    for (const triangle of triangles) {
-      if (triangleId(triangle) !== cell) continue;
-      // Triangle edges: two are rhombus edges (stroked), one is the
-      // rhombus diagonal shared with the face's other cell (not
-      // stroked). The diagonal is the edge whose endpoints both appear
-      // in the other triangle.
-      const other = triangles.find((candidate) => triangleId(candidate) !== cell);
-      const trianglePointIds = triangle.map(pointId);
-      const diagonalPoints = new Set(
-        (other ?? []).map(pointId).filter((id) => trianglePointIds.includes(id)),
-      );
-      const edges: readonly (readonly [number, number])[] = [
-        [trianglePointIds[0] as number, trianglePointIds[1] as number],
-        [trianglePointIds[1] as number, trianglePointIds[2] as number],
-        [trianglePointIds[2] as number, trianglePointIds[0] as number],
-      ];
-      for (const [p, q] of edges) {
-        if (diagonalPoints.has(p) && diagonalPoints.has(q)) continue;
-        segments.add(Math.min(p, q) * 1048576 + Math.max(p, q));
-      }
-    }
+  for (const cellSegments of topSegmentsByCell.values()) {
+    for (const segment of cellSegments) segments.add(segment);
   }
   return [
-    [...topFaceByCell.keys()].sort((p, q) => p - q).join(";"),
+    [...topSegmentsByCell.keys()].sort((p, q) => p - q).join(";"),
     [...segments].sort((p, q) => p - q).join(";"),
   ].join("#");
 };

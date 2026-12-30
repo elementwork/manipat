@@ -1,10 +1,12 @@
 import { canonicalStringify, type JsonValue } from "@manipat/core";
 import { describe, expect, it } from "vitest";
 import {
+  ANGLE_DIFFICULTY_SPECS,
   angleLayoutIsIsolated,
   generateAngleQuestion,
   isAngleChoiceSetIdentifiable,
   kendallDistance,
+  pearsonCorrelation,
   renderAnglePrompt,
   renderedAngleItems,
   segmentsIntersect,
@@ -136,4 +138,114 @@ describe("angle discrimination", () => {
       expect(validateAngleQuestion(question).passed, `angle-${index}`).toBe(true);
     }
   }, 60_000);
+
+  it("meets the band difficulty contract across distributions", () => {
+    // Batch-5 distribution assertions (100 questions per band):
+    // every adjacent gap inside its band range (never compressed
+    // below the floor), arm-length anti-correlation strengthening
+    // with band (near zero at band 1, clearly negative at 4/5),
+    // full-circle rotation, and stratum mix shifting toward extreme
+    // and obtuse clusters. Band 4 vs 5 must differ measurably in gap
+    // median, arm correlation, and obtuse share.
+    const perBand = new Map<number, {
+      gapMedian: number;
+      pooledCorrelation: number;
+      obtuseStratumShare: number;
+    }>();
+    for (const band of [1, 2, 3, 4, 5] as const) {
+      const spec = ANGLE_DIFFICULTY_SPECS[band];
+      const gaps: number[] = [];
+      const angles: number[] = [];
+      const arms: number[] = [];
+      const rotations: number[] = [];
+      const strata = new Map<string, number>();
+      for (let index = 0; index < 100; index += 1) {
+        const question = generateAngleQuestion(`angle-band-${band}-${index}`, band);
+        const measures = question.prompt.items
+          .map(({ angleDegrees }) => angleDegrees)
+          .sort((a, b) => a - b);
+        for (let gap = 0; gap < 3; gap += 1) {
+          const value = measures[gap + 1]! - measures[gap]!;
+          expect(value).toBeGreaterThanOrEqual(spec.gapBandDeg[0] - 1e-9);
+          expect(value).toBeLessThanOrEqual(spec.gapBandDeg[1] + 1e-9);
+          gaps.push(value);
+        }
+        for (const item of question.prompt.items) {
+          angles.push(item.angleDegrees);
+          arms.push((item.rayLengths[0] + item.rayLengths[1]) / 2);
+          rotations.push(item.rotationDegrees);
+        }
+        const components = question.metadata.difficultyComponents as {
+          angleStratum: string;
+          armLengthCorrelationTarget: number;
+          armLengthCorrelationActual: number;
+          downgradedFrom: unknown;
+        };
+        expect(components.armLengthCorrelationTarget)
+          .toBe(spec.armLengthCorrelationTarget);
+        expect(components.armLengthCorrelationActual)
+          .toBeLessThanOrEqual(spec.armCorrelationCap + 1e-9);
+        expect(components.downgradedFrom).toBeNull();
+        strata.set(components.angleStratum, (strata.get(components.angleStratum) ?? 0) + 1);
+      }
+      const sortedGaps = [...gaps].sort((a, b) => a - b);
+      const pooledCorrelation = pearsonCorrelation(angles, arms);
+      perBand.set(band, {
+        gapMedian: sortedGaps[Math.floor(sortedGaps.length / 2)]!,
+        pooledCorrelation,
+        obtuseStratumShare: ((strata.get("obtuse") ?? 0)
+          + (strata.get("large-obtuse") ?? 0)) / 100,
+      });
+      // Full-circle rotation coverage in every band.
+      expect(Math.min(...rotations)).toBeLessThan(30);
+      expect(Math.max(...rotations)).toBeGreaterThan(330);
+      if (band === 1) {
+        expect(Math.abs(pooledCorrelation)).toBeLessThan(0.15);
+        expect(strata.get("extreme-acute") ?? 0).toBe(0);
+        expect(strata.get("large-obtuse") ?? 0).toBe(0);
+      }
+      if (band >= 4) {
+        expect(pooledCorrelation).toBeLessThan(-0.35);
+        // Extreme strata are present at bands 4 and 5.
+        expect(strata.get("extreme-acute") ?? 0).toBeGreaterThan(0);
+        expect(strata.get("large-obtuse") ?? 0).toBeGreaterThan(0);
+      }
+    }
+    const band4 = perBand.get(4)!;
+    const band5 = perBand.get(5)!;
+    expect(band4.gapMedian).toBeGreaterThan(band5.gapMedian + 0.3);
+    expect(band5.pooledCorrelation).toBeLessThan(band4.pooledCorrelation - 0.03);
+    expect(band5.obtuseStratumShare).toBeGreaterThan(band4.obtuseStratumShare);
+    // Gap medians fall monotonically across bands.
+    const medians = [1, 2, 3, 4, 5].map((band) => perBand.get(band)!.gapMedian);
+    for (let index = 1; index < medians.length; index += 1) {
+      expect(medians[index]!).toBeLessThan(medians[index - 1]!);
+    }
+  }, 60_000);
+
+  it("rejects a question relabelled to a band its geometry does not meet", () => {
+    const question = generateAngleQuestion("angle-band-negative", 5);
+    const relabelled: AngleQuestion = {
+      ...question,
+      difficulty: { ...question.difficulty, band: 1 },
+    };
+    const validation = validateAngleQuestion(relabelled);
+    expect(validation.passed).toBe(false);
+    expect(validation.checks.find(({ id }) => id === "gap-band")?.passed).toBe(false);
+    expect(validation.checks.find(
+      ({ id }) => id === "difficulty-components-consistent",
+    )?.passed).toBe(false);
+
+    const components = question.metadata.difficultyComponents as Record<string, unknown>;
+    const downgraded: AngleQuestion = {
+      ...question,
+      metadata: {
+        ...question.metadata,
+        difficultyComponents: { ...components, downgradedFrom: 5 },
+      },
+    };
+    expect(validateAngleQuestion(downgraded).checks.find(
+      ({ id }) => id === "difficulty-components-consistent",
+    )?.passed).toBe(false);
+  });
 });

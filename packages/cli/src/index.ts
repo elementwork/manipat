@@ -170,7 +170,18 @@ const progress = (result: BatchResult, quiet: boolean, json: boolean): void => {
   process.stdout.write("DAT PAT Generator\n\n");
   for (const type of PAT_CATEGORIES) {
     const count = result.stats.acceptedByCategory[type];
-    if (count !== undefined) process.stdout.write(`${type.padEnd(18)} ${count} accepted\n`);
+    if (count === undefined) continue;
+    const letters = result.stats.acceptedByCategoryAnswerLetter[type];
+    const answerDistribution = letters === undefined
+      ? ""
+      : `; answers ${Object.entries(letters).map(([letter, letterCount]) => `${letter}:${letterCount}`).join(" ")}`;
+    process.stdout.write(`${type.padEnd(18)} ${count} accepted${answerDistribution}\n`);
+  }
+  if (result.stats.difficultyFallbacks > 0) {
+    const transitions = Object.entries(result.stats.difficultyFallbackTransitions)
+      .map(([transition, count]) => `${transition} x${count}`)
+      .join(", ");
+    process.stdout.write(`Difficulty fallbacks: ${result.stats.difficultyFallbacks} (${transitions})\n`);
   }
   process.stdout.write(`\n${result.stats.accepted} questions generated; ${Object.values(result.stats.rejected).reduce((a, b) => a + b, 0)} rejected\n`);
 };
