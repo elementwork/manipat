@@ -38,26 +38,34 @@ export const validateFormDevelopmentQuestion = (
   const net = verifyNet(question.prompt.polyhedron, question.prompt.net);
   const matches = solveFormDevelopmentQuestion(question);
   const sourceVertices = question.prompt.polyhedron.vertices;
-  const geometricModel = usesDimensionalGeometry(question);
+  const shaded = question.metadata.choiceModel === "shaded-geometry-v4";
+  const geometricModel = shaded || usesDimensionalGeometry(question);
   const choiceVertices = question.choices.map(({ vertices }) => vertices ?? sourceVertices);
   const separations = choiceVertices.map((vertices) => geometrySeparation(sourceVertices, vertices));
   let pairwiseSeparated = true;
   if (geometricModel) {
     for (let first = 0; first < choiceVertices.length; first += 1) {
       for (let second = first + 1; second < choiceVertices.length; second += 1) {
+        if (shaded && question.prompt.net.faces.some(({ faceId }) =>
+          question.choices[first]!.patterns[faceId]?.kind !== question.choices[second]!.patterns[faceId]?.kind)) continue;
         if (geometrySeparation(choiceVertices[first]!, choiceVertices[second]!) < 0.04) pairwiseSeparated = false;
       }
     }
   }
   const checks = [
     check("valid-net", net.valid),
+    check("consistent-shading", !shaded || (question.prompt.net.faces.filter(f => f.pattern?.kind === "shade").length === 3
+      && question.choices.every(c => Object.keys(c.patterns).length === 3 && Object.entries(c.patterns).every(
+        ([id, pattern]) => pattern.kind === "shade" && question.prompt.net.faces.some(f => f.faceId === id))))),
     check("four-choices", question.choices.length === 4),
     check("choice-geometry", !geometricModel || question.choices.every(
       ({ vertices }) => vertices !== undefined && vertices.length === sourceVertices.length)),
     check("unique-choices", new Set(question.choices.map(({ fingerprint }) => fingerprint)).size === 4),
-    check("unique-rendered-choices", new Set(question.choices.map(({ svg }) => svg)).size === question.choices.length),
+    check("unique-rendered-choices", new Set(question.choices.map(({ svg }) => svg.replace(/<title>.*?<\/title>| data-face-id="[^"]*"/gu, ""))).size === question.choices.length),
     check("meaningful-geometric-separation", !geometricModel || question.choices.every((_, index) =>
-      index === question.correctChoiceIndex || (separations[index] ?? 0) >= 0.055)),
+      index === question.correctChoiceIndex || (separations[index] ?? 0) >= 0.055 ||
+      (shaded && question.prompt.net.faces.some(({ faceId, pattern }) =>
+        pattern?.kind !== question.choices[index]!.patterns[faceId]?.kind)))),
     check("pairwise-geometric-separation", !geometricModel || pairwiseSeparated),
     check("exactly-one-answer", matches.length === 1),
     check("correct-index", matches[0] === question.correctChoiceIndex),

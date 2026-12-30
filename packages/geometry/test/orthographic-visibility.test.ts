@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createManifoldKernel, createOrthographicView, normalizeSolid } from "../src/index.js";
+import { FRONT_FRAME, createManifoldKernel, createOrthographicView, normalizeSolid } from "../src/index.js";
 import type { ProjectionFrame } from "../src/index.js";
 
 const ISOMETRIC_FRAME: ProjectionFrame = {
@@ -37,4 +37,17 @@ describe("orthographic visibility acceleration", () => {
     expect(first.bounds.max[0]).toBeGreaterThan(first.bounds.min[0]);
     expect(first.bounds.max[1]).toBeGreaterThan(first.bounds.min[1]);
   });
+});
+
+it("shows a front pocket and hides the same pocket on the back", async () => {
+  const kernel = await createManifoldKernel();
+  using block = kernel.cube([50, 40, 30], true);
+  using cutter = kernel.cube([12, 12, 12], true);
+  const views = [-20, 20].map(y => {
+    using recess = kernel.translate(cutter, [5, y, 0]);
+    using solid = kernel.difference(block, recess);
+    return createOrthographicView(kernel.getMesh(solid), FRONT_FRAME);
+  });
+  expect(views[0]!.visible.length).toBeGreaterThan(views[1]!.visible.length);
+  expect(views[1]!.hidden.length).toBeGreaterThanOrEqual(4);
 });

@@ -57,6 +57,7 @@ const mapSegment = (
 export const generateTfeDistractors = (
   correct: OrthographicView,
   referenceViews: readonly OrthographicView[] = [],
+  difficulty = 3,
 ): readonly TfeDistractor[] => {
   // Kept for API compatibility. Other principal views are evidence for solving
   // the question, not geometry to stretch into the missing-view answer box.
@@ -93,6 +94,30 @@ export const generateTfeDistractors = (
     hidden.map((segment) => mapSegment(segment, mapper)),
   );
 
+  let offset: ((point: Vec2) => Vec2) | undefined;
+  // Move a whole internal coordinate level, including every incident
+  // endpoint. Keep it between adjacent levels to preserve junction order.
+  if (difficulty >= 3) {
+    const segments = [...visible, ...hidden];
+    const step = difficulty === 5 ? 5 : difficulty === 4 ? 7 : 9;
+    for (const axis of [0, 1] as const) {
+      const levels = [...new Set(segments.flatMap(({ a, b }) => [a[axis], b[axis]]))].sort((a, b) => a - b);
+      const interior = levels.slice(1, -1).sort((a, b) => Math.abs(a - center[axis]) - Math.abs(b - center[axis]));
+      for (const level of interior) {
+        const i = levels.indexOf(level);
+        const left = level - levels[i - 1]!;
+        const right = levels[i + 1]! - level;
+        if (Math.max(left, right) < step + 3) continue;
+        const next = level + (left > right ? -step : step);
+        const move = (point: Vec2): Vec2 => point[axis] !== level
+          ? point : axis === 0 ? [next, point[1]] : [point[0], next];
+        offset ??= move;
+        transformWholeView("feature-offset", move);
+        break;
+      }
+    }
+  }
+
   // Whole-view mirror: every connected endpoint moves together, so the result
   // remains a closed orthographic drawing even though the interpretation is wrong.
   transformWholeView("mirror-view", ([x, y]) => [2 * center[0] - x, y]);
@@ -100,8 +125,11 @@ export const generateTfeDistractors = (
   // Toggle a real hidden feature to visible, or a central visible feature to
   // hidden. Geometry and endpoints stay unchanged; only the interpretation of
   // the edge changes, matching the visual grammar of golden TFE distractors.
-  const hiddenIndices = rankedFeatureIndices(hidden, correct);
-  const visibleIndices = rankedFeatureIndices(visible, correct);
+  // A dashed segment must show at least a complete dash and gap.
+  const legible = ({ a, b }: Segment2): boolean => Math.hypot(a[0] - b[0], a[1] - b[1]) >= 10;
+  const hiddenIndices = rankedFeatureIndices(hidden, correct).filter(i => legible(hidden[i]!));
+  const visibleIndices = rankedFeatureIndices(visible, correct).filter(i =>
+    legible(visible[i]!) && envelopeTouchCount(visible[i]!, correct) < 2);
   for (const index of hiddenIndices.slice(0, 2)) {
     const segment = hidden[index];
     if (segment === undefined) continue;
@@ -142,5 +170,28 @@ export const generateTfeDistractors = (
   if (results.length < 3) {
     throw new Error("Could not generate three unique closed TFE distractors");
   }
-  return results.slice(0, 3);
+  // Cross position and visibility on difficult items. Neither a vote on
+  // segment locations nor counting dashed edges alone identifies the key.
+  const position = results.find(r => r.mutation === "feature-offset");
+  const visibility = results.find(r => r.mutation === "visibility-flip");
+  if (difficulty >= 4 && position && visibility && offset) {
+    const move = offset;
+    const combined = canonicalizeOrthographicView(correct.frame,
+      visibility.view.visible.map(segment => mapSegment(segment, move)),
+      visibility.view.hidden.map(segment => mapSegment(segment, move)));
+    if (!fingerprints.has(combined.fingerprint)) {
+      return [position, visibility, { view: combined, mutation: "offset-and-visibility" }];
+    }
+  }
+  const priority = (mutation: TfeDistractorMutation): number => {
+    if (mutation === "visibility-flip") return 1;
+    if (mutation === "feature-offset") return 0;
+    if (mutation === "mirror-view") return 2;
+    return 4;
+  };
+  results.sort((a, b) => priority(a.mutation) - priority(b.mutation));
+  const first = results[0]!;
+  const second = results.find(r => r.mutation !== first.mutation);
+  if (!second) throw new Error("No distinct TFE mutation family");
+  return [first, second, results.find(r => r !== first && r !== second)!];
 };

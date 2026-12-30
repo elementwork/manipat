@@ -41,6 +41,9 @@ export const validateCubeCountingQuestion = (
   const matches = question.choices.flatMap((choice, index) => choice === correct ? [index] : []);
   const footprint = footprintQuality(structure);
   const checks = [
+    check("visible-column-tops", structure.coordinates().every(({ x, y, z }) =>
+      structure.has(x, y, z + 1) || structure.hasVisibleTop(x, y, z + 1))),
+    check("valid-counts", question.choices.every(n => Number.isInteger(n) && n >= 0 && n <= structure.size)),
     check("connected", structure.isConnected()),
     check("supported", structure.isSupported()),
     check("irregular-footprint", footprint.hasGap && footprint.density <= 0.9),

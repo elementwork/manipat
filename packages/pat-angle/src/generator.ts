@@ -14,9 +14,9 @@ import { validateAngleQuestion } from "./validator.js";
 const MINIMUM_GAP: Readonly<Record<1 | 2 | 3 | 4 | 5, number>> = {
   1: 9,
   2: 6,
-  3: 4,
-  4: 3,
-  5: 2,
+  3: 3.5,
+  4: 2.2,
+  5: 1.35,
 };
 
 const endpoint = (vertex: Vec2, degrees: number, length: number): Vec2 => {
@@ -40,7 +40,7 @@ export const generateAngleQuestion = (
   const gapRandom = random.fork("angle-gaps");
   const gaps = Array.from({ length: 3 }, () => minimumGap * gapRandom.float(1, 1.45));
   const totalSpread = gaps.reduce((sum, value) => sum + value, 0);
-  const start = random.fork("angles-start").float(24, Math.max(25, 118 - totalSpread));
+  const start = random.fork("angles-start").float(24, Math.max(25, 158 - totalSpread));
   const measures = [
     start,
     start + gaps[0]!,
@@ -52,10 +52,10 @@ export const generateAngleQuestion = (
   const items: AngleItem[] = shuffledMeasures.map((angleDegrees, index) => {
     const itemRandom = random.fork(`item-${index}`);
     const vertex = positions[index] ?? [60, 55];
-    const rotationDegrees = itemRandom.float(195, 325);
+    const rotationDegrees = itemRandom.float(0, 360);
     const rayLengths: readonly [number, number] = [
-      itemRandom.float(28, 48),
-      itemRandom.float(28, 48),
+      itemRandom.float(34, 48),
+      itemRandom.float(34, 48),
     ];
     return {
       id: index + 1,
@@ -68,10 +68,11 @@ export const generateAngleQuestion = (
     };
   });
   const correctOrder = rankAngles(items);
+  // Cross two independent comparisons so majority voting cannot recover the key.
   const rawChoices: AngleChoice[] = [
     { order: correctOrder },
     { order: adjacentSwap(correctOrder, 0) },
-    { order: adjacentSwap(correctOrder, 1) },
+    { order: adjacentSwap(adjacentSwap(correctOrder, 0), 2) },
     { order: adjacentSwap(correctOrder, 2) },
   ];
   const choices = random.fork("choice-order").shuffle(rawChoices);
@@ -81,11 +82,11 @@ export const generateAngleQuestion = (
   const actualMinimumGap = Math.min(...gaps);
   const base: AngleQuestion = {
     id: `angle-${itemFingerprint}`,
-    engineVersion: "0.1.0",
+    engineVersion: "0.2.0",
     type: "angle",
     seed,
-    templateId: "angle-ranking-v1",
-    templateVersion: 1,
+    templateId: "angle-ranking-v2",
+    templateVersion: 2,
     prompt: { items, svg: renderAnglePrompt(items) },
     choices,
     correctChoiceIndex,

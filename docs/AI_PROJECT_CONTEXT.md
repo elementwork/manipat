@@ -622,7 +622,7 @@ TFE projection frames:
 
 ```text
 FRONT
-viewDirection = [0,-1,0]
+viewDirection = [0,1,0]
 imageRight    = [1,0,0]
 imageUp       = [0,0,1]
 

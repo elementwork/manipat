@@ -22,3 +22,14 @@ describe("angle discrimination", () => {
     }
   }, 60_000);
 });
+
+it("balances rank alternatives and tightens expert gaps", () => {
+  for (let i = 0; i < 60; i++) {
+    const q = generateAngleQuestion(`expert-${i}`, 5);
+    expect(q.metadata.minimumGapDegrees).toBeLessThan(2);
+    for (let rank = 0; rank < 4; rank++) {
+      const ids = q.choices.map(c => c.order[rank]);
+      expect(ids.filter(id => id === ids[0])).toHaveLength(2);
+    }
+  }
+});

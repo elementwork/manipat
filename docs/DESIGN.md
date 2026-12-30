@@ -194,7 +194,7 @@ TFE frames are explicit data rather than ad-hoc camera rotations.
 Front:
 
 ```text
-viewDirection = [0,-1,0]
+viewDirection = [0,1,0]
 imageRight    = [1,0,0]
 imageUp       = [0,0,1]
 ```

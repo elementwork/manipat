@@ -277,7 +277,7 @@ The persisted question contains seed/template/recipe/orientation information. Ru
 TFE uses the same deterministic reconstruction path. Camera conventions match the mathematical projection layer:
 
 ```text
-FRONT: camera at +Y looking toward origin → view direction -Y
+FRONT: camera at -Y looking toward origin → view direction +Y
 TOP:   camera at +Z looking toward origin → view direction -Z
 END:   camera at +X looking toward origin → right-end view
 ```

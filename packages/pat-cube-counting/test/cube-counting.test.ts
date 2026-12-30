@@ -58,3 +58,20 @@ describe("cube counting", () => {
     expect(render.mesh.count).toBe(2);
   });
 });
+
+it("varies numeric answer rank and keeps column tops in view", () => {
+  const ranks = new Set<number>();
+  for (let i = 0; i < 80; i++) {
+    const group = generateCubeCountingSet(`visibility-${i}`, 5, 3);
+    const voxels = new VoxelStructure(group[0]!.prompt.figure.cubes);
+    for (const { x, y, z } of voxels.coordinates()) {
+      if (voxels.has(x, y, z + 1)) continue;
+      for (let d = 1; d <= 4; d++) expect(voxels.has(x + d, y + d, z + d)).toBe(false);
+    }
+    for (const q of group) {
+      const n = q.choices[q.correctChoiceIndex]!;
+      if (n >= 4) ranks.add(q.choices.filter(v => v < n).length);
+    }
+  }
+  expect(ranks.size).toBe(5);
+});

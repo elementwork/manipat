@@ -284,8 +284,23 @@ const validateCommand = async (parsed: ParsedArguments): Promise<void> => {
   if (target === undefined) throw new CliError("validate requires a path", EXIT.arguments);
   const questions = await readPersistedQuestions(path.resolve(target));
   const engine = await createPatEngine();
-  const results = questions.map((question) => ({ id: question.id, ...engine.validate(question) }));
-  const passed = results.every((result) => result.passed);
+  const results = [];
+  for (const question of questions) {
+    const result = engine.validate(question);
+    // Replay current records to bind stored SVGs and keys to the actual source.
+    // Older engines can only be checked structurally in this checkout.
+    const replay = result.passed && question.engineVersion === engine.engineVersion;
+    if (replay) {
+      try {
+        await engine.regenerate(question);
+      } catch {
+        results.push({ id: question.id, type: question.type, passed: false, failures: ["seed-replay"] });
+        continue;
+      }
+    }
+    results.push({ id: question.id, ...result, replay });
+  }
+  const passed = results.length > 0 && results.every((result) => result.passed);
   process.stdout.write(`${canonicalStringify({ passed, questionCount: questions.length, results } as unknown as JsonValue)}\n`);
   if (!passed) throw new CliError("Validation failed", EXIT.validation);
 };

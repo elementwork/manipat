@@ -13,6 +13,8 @@ export const validateAngleQuestion = (question: AngleQuestion): AngleValidationR
   const checks = [
     check("four-items", question.prompt.items.length === 4),
     check("four-choices", question.choices.length === 4),
+    check("rank-permutations", question.choices.every(({ order }) =>
+      [...order].sort().join(",") === "1,2,3,4")),
     check("unique-angle-values", minimumGap > 1e-6),
     check("unique-choices", new Set(serializedChoices).size === 4),
     check("exactly-one-answer", matches.length === 1),

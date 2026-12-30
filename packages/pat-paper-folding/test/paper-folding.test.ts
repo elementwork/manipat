@@ -90,3 +90,25 @@ describe("paper folding", () => {
     }
   }, 60_000);
 });
+
+it("solves from physical punches even with stale fingerprints", () => {
+  const q = generatePaperFoldingQuestion("crease", 5);
+  const choices = q.choices.map((c, i) => i === q.correctChoiceIndex ? { ...c, holes: [] } : c);
+  expect(validatePaperFoldingQuestion({ ...q, choices }).passed).toBe(false);
+});
+
+it("requires mixed folds, two punches and same-count alternatives at level five", () => {
+  for (let i = 0; i < 100; i++) {
+    const q = generatePaperFoldingQuestion(`mixed-${i}`, 5);
+    expect(q.prompt.folds.some(f => f.id.includes("diagonal"))).toBe(true);
+    expect(q.prompt.punches).toHaveLength(2);
+    expect(new Set(q.choices.map(c => c.holes.length)).size).toBe(1);
+    const frequencies = new Map<string, number>();
+    for (const { holes } of q.choices) {
+      for (const cell of holes) frequencies.set(String(cell), (frequencies.get(String(cell)) ?? 0) + 1);
+    }
+    const variable = [...frequencies.values()].filter(n => n !== 5);
+    expect(variable).toHaveLength(5);
+    expect(new Set(variable).size).toBe(1);
+  }
+});

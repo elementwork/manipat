@@ -28,3 +28,14 @@ describe("ManifoldKernel", () => {
     expect(() => kernel.getMesh(cube)).toThrow(ReferenceError);
   });
 });
+
+it("applies scalar extrusion taper to both axes", async () => {
+  const kernel = await createManifoldKernel();
+  using section = kernel.section([[[-3, -2], [3, -2], [3, 2], [-3, 2]]]);
+  for (const s of [1, 0.8]) {
+    using solid = kernel.extrude(section, 5, { center: true, scaleTop: s });
+    expect(kernel.validate(solid).volume).toBeCloseTo(120 * (1 + s + s * s) / 3);
+    using end = kernel.projectXY(solid);
+    expect(kernel.getSection(end).bounds).toEqual({ min: [-3, -2], max: [3, 2] });
+  }
+});

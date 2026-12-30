@@ -68,6 +68,12 @@ const usesDimensionalGeometry = (question: FormDevelopmentQuestion): boolean =>
 export const solveFormDevelopmentQuestion = (
   question: FormDevelopmentQuestion,
 ): readonly number[] => {
+  if (question.metadata.choiceModel === "shaded-geometry-v4") {
+    return question.choices.flatMap((choice, index) =>
+      choice.vertices && choice.chirality === "original" && geometryMatchesNet(question, choice.vertices)
+        && question.prompt.net.faces.every(({ faceId, pattern }) =>
+          pattern?.kind === choice.patterns[faceId]?.kind) ? [index] : []);
+  }
   if (usesDimensionalGeometry(question)) {
     return question.choices.flatMap((choice, index) =>
       choice.vertices !== undefined && geometryMatchesNet(question, choice.vertices) ? [index] : []);

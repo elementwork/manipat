@@ -20,5 +20,5 @@ export const rankAngles = (items: readonly AngleItem[]): readonly number[] =>
 export const solveAngleQuestion = (question: AngleQuestion): readonly number[] => {
   const correct = rankAngles(question.prompt.items);
   return question.choices.flatMap(({ order }, index) =>
-    order.every((id, rank) => id === correct[rank]) ? [index] : []);
+    order.length === correct.length && order.every((id, rank) => id === correct[rank]) ? [index] : []);
 };

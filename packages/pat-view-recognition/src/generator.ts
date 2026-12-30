@@ -95,12 +95,12 @@ export class TfeGenerator {
     const missingView = random.fork("missing-view").pick(missingPool);
     const correct = views[missingView];
     const referenceViews = VIEW_NAMES.filter((name) => name !== missingView).map((name) => views[name]);
-    const distractors = generateTfeDistractors(correct, referenceViews);
+    const distractors = generateTfeDistractors(correct, referenceViews, difficulty);
     const rawChoices = random.fork("choice-order").shuffle([
       { view: correct },
       ...distractors,
     ]);
-    const choiceViewBox = sharedTfeViewBox(rawChoices.map(({ view }) => view));
+    const choiceViewBox = sharedTfeViewBox([...referenceViews, ...rawChoices.map(({ view }) => view)]);
     const choices: TfeChoice[] = rawChoices.map((choice, index) => {
       const common = {
         name: missingView,
@@ -110,7 +110,7 @@ export class TfeGenerator {
       return "mutation" in choice ? { ...common, mutation: choice.mutation } : common;
     });
     const givenNames = VIEW_NAMES.filter((name) => name !== missingView);
-    const givenViewBox = sharedTfeViewBox(givenNames.map((name) => views[name]));
+    const givenViewBox = choiceViewBox;
     const givenViews: TfeDiagram[] = givenNames.map((name) => ({
       name,
       view: views[name],
@@ -125,7 +125,7 @@ export class TfeGenerator {
     const isAdvanced = TFE_ADVANCED_TEMPLATES.some(({ id }) => id === objectTemplate.id);
     const base: TfeQuestion = {
       id: `tfe-${fingerprint64(`${recipeFingerprint}:${missingView}`)}`,
-      engineVersion: "0.1.0",
+      engineVersion: "0.2.0",
       type: "view-recognition",
       seed,
       templateId: objectTemplate.id,

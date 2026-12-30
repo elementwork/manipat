@@ -362,7 +362,7 @@ Use a right-handed coordinate system:
 Canonical orthographic views:
 
 ```text
-FRONT: view along -Y; image horizontal = +X; image vertical = +Z
+FRONT: view along +Y; image horizontal = +X; image vertical = +Z
 TOP:   view along -Z; image horizontal = +X; image vertical = +Y
 END:   view along -X; image horizontal = +Y; image vertical = +Z
 ```

@@ -198,7 +198,7 @@ export class ApertureGenerator {
     const pictorialSvg = renderAperturePictorial(pictorialView);
 
     const validPrincipalProjections = uniquePrincipal.map(({ silhouette }) => silhouette);
-    const distractors = generateApertureDistractors(correctSilhouette, validPrincipalProjections);
+    const distractors = generateApertureDistractors(correctSilhouette, validPrincipalProjections, 4, difficulty);
     const rawChoices = [
       { silhouette: correctSilhouette, fingerprint: targetFingerprint },
       ...distractors,
@@ -244,7 +244,7 @@ export class ApertureGenerator {
     const isAdvanced = APERTURE_ADVANCED_TEMPLATES.some(({ id }) => id === objectTemplate.id);
     const baseQuestion: ApertureQuestion = {
       id: questionId,
-      engineVersion: "0.1.0",
+      engineVersion: "0.2.0",
       type: "aperture",
       seed,
       templateId: objectTemplate.id,

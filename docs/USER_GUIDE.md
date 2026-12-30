@@ -247,6 +247,8 @@ Counts must be positive integers.
 
 # 6. Difficulty Control
 
+See the [engine 0.2.0 audit](GENERATOR_AUDIT.md) for the controls in each category. Expert is an engineering setting. It has not been calibrated against student results.
+
 Bands:
 
 ```text

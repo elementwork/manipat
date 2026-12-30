@@ -10,8 +10,9 @@ import {
 import { buildFaceAdjacency } from "./adjacency.js";
 import { createNetWithStyle } from "./nets.js";
 import { createHousePrism, createProfilePrism, createTrapezoidalPrism } from "./polyhedra.js";
-import { renderFoldedChoice, renderNet } from "./render.js";
+import { projectFaces, renderFoldedChoice, renderNet } from "./render.js";
 import type {
+  FacePattern,
   FormDevelopmentChoice,
   FormDevelopmentQuestion,
   LogicalPolyhedron,
@@ -52,7 +53,7 @@ const createCrownProfilePrism = (random: RandomSource): LogicalPolyhedron => {
   const halfH = height / 2;
   const shoulder = dimension(random.fork("shoulder").float(0.18, 0.32));
   const peakOffset = dimension(random.fork("peak-offset").float(-0.22, 0.22)) * width;
-  const peakInset = dimension(random.fork("peak-inset").float(0.22, 0.34)) * width;
+  const peakInset = Math.min(dimension(random.fork("peak-inset").float(0.22, 0.34)) * width, halfW - Math.abs(peakOffset) - 0.12);
   const profile: readonly Vec2[] = [
     [-halfW, -halfH],
     [halfW, -halfH],
@@ -141,7 +142,8 @@ const centerOf = (vertices: readonly Vec3[]): Vec3 => [
 const choiceFingerprint = (
   polyhedronId: LogicalPolyhedron["id"],
   vertices: readonly Vec3[],
-): string => fingerprint64(canonicalStringify({ polyhedronId, vertices } as unknown as JsonValue));
+  patterns: Readonly<Record<string, FacePattern>>,
+): string => fingerprint64(canonicalStringify({ polyhedronId, vertices, patterns } as unknown as JsonValue));
 
 const geometrySeparation = (source: readonly Vec3[], candidate: readonly Vec3[]): number => {
   if (source.length !== candidate.length || source.length === 0) return Number.POSITIVE_INFINITY;
@@ -268,24 +270,55 @@ export const generateFormDevelopmentQuestion = (
   const random = createRandomSource(seed);
   const polyhedron = createQuestionPolyhedron(random.fork("polyhedron"), difficulty);
   const netVariant = random.fork("net-layout").int(0, 2);
-  const { net, style: netLayoutStyle } = createNetWithStyle(polyhedron, netVariant);
-  const patterns = {};
-  const targetFingerprint = choiceFingerprint(polyhedron.id, polyhedron.vertices);
+  const { net: plainNet, style: netLayoutStyle } = createNetWithStyle(polyhedron, netVariant);
+  const shaded = difficulty === 5 || (difficulty === 4 && random.fork("shade").chance(0.5));
+  const viewTurns = random.fork("choice-view-turns").shuffle(VIEW_TURNS);
+  const patterns: Record<string, FacePattern> = {};
+  const swapped: Record<string, FacePattern> = {};
+  if (shaded) {
+    // Exchange two camera-facing side panels. A hidden-only edit would
+    // give the student two indistinguishable valid solids.
+    const visible = projectFaces(polyhedron, { chirality: "original", viewQuarterTurns: viewTurns[1]! })
+      .filter(({ face }) => face.id.startsWith("side-"))
+      .map(({ face, polygon }) => ({
+        id: face.id,
+        area: Math.abs(polygon.reduce((sum, [x, y], i) => {
+          const next = polygon[(i + 1) % polygon.length]!;
+          return sum + x * next[1] - y * next[0];
+        }, 0)),
+      })).sort((a, b) => b.area - a.area);
+    const [from, to] = random.fork("swap").shuffle(visible.slice(0, 2));
+    if (!from || !to) throw new Error("Insufficient visible panels for shading");
+    const other = polyhedron.faces.map(face => face.id)
+      .filter(id => id.startsWith("side-") && id !== from.id && id !== to.id);
+    const shade = { kind: "shade", rotationQuarterTurns: 0 } as const;
+    for (const id of random.fork("marked").shuffle(other).slice(0, 2)) patterns[id] = shade;
+    Object.assign(swapped, patterns);
+    patterns[from.id] = shade;
+    swapped[to.id] = shade;
+  }
+  const net = { ...plainNet, faces: plainNet.faces.map(face => {
+    const pattern = patterns[face.faceId];
+    return pattern ? { ...face, pattern } : face;
+  }) };
+  const targetFingerprint = choiceFingerprint(polyhedron.id, polyhedron.vertices, patterns);
 
   const wrong = selectDeformations(polyhedron.vertices, random.fork("geometry-distractors"), difficulty);
   const raw = [
-    { vertices: polyhedron.vertices },
-    ...wrong,
-  ];
+    { vertices: polyhedron.vertices, patterns },
+    ...wrong.map((candidate, i) => {
+      if (shaded && i === 0) return { vertices: polyhedron.vertices, patterns: swapped, mutation: "swapped-shading" };
+      return { ...candidate, patterns: shaded && i === 2 ? swapped : patterns };
+    }),
+  ].map((candidate, i) => ({ ...candidate, viewQuarterTurns: viewTurns[i]! }));
   const shuffled = random.fork("choice-order").shuffle(raw);
-  const viewTurns = random.fork("choice-view-turns").shuffle(VIEW_TURNS);
   const choices: FormDevelopmentChoice[] = shuffled.map((candidate, index) => {
-    const fingerprint = choiceFingerprint(polyhedron.id, candidate.vertices);
+    const fingerprint = choiceFingerprint(polyhedron.id, candidate.vertices, candidate.patterns);
     const partial = {
       polyhedronId: polyhedron.id,
       vertices: candidate.vertices,
-      viewQuarterTurns: viewTurns[index] ?? 0,
-      patterns,
+      viewQuarterTurns: candidate.viewQuarterTurns,
+      patterns: candidate.patterns,
       chirality: "original" as const,
       fingerprint,
       ...("mutation" in candidate ? { mutation: candidate.mutation } : {}),
@@ -303,18 +336,18 @@ export const generateFormDevelopmentQuestion = (
   const complexModel = polyhedron.id.startsWith("profile-");
   const base: FormDevelopmentQuestion = {
     id: `form-development-${questionFingerprint}`,
-    engineVersion: "0.1.0",
+    engineVersion: "0.2.0",
     type: "form-development",
     seed,
-    templateId: `${polyhedron.id}-geometry-v3`,
-    templateVersion: 3,
+    templateId: shaded ? `${polyhedron.id}-shaded-v4` : `${polyhedron.id}-geometry-v3`,
+    templateVersion: shaded ? 4 : 3,
     prompt: { polyhedron, net, svg: renderNet(net, patterns), targetFingerprint },
     choices,
     correctChoiceIndex,
     explanation: {
       type: "form-development",
       adjacency: buildFaceAdjacency(polyhedron),
-      markedFaces: [],
+      markedFaces: Object.keys(patterns),
       chirality: "original",
     },
     difficulty: {
@@ -324,15 +357,15 @@ export const generateFormDevelopmentQuestion = (
       components: {
         faceCount: polyhedron.faces.length,
         profileEdgeCount: polyhedron.vertices.length / 2,
-        markedFaceCount: 0,
-        geometryChoiceModel: 3,
+        markedFaceCount: Object.keys(patterns).length,
+        geometryChoiceModel: shaded ? 4 : 3,
       },
     },
     validation: { passed: false, checks: [] },
     fingerprints: { net: questionFingerprint, target: targetFingerprint },
     metadata: {
       polyhedronId: polyhedron.id,
-      choiceModel: "dimensional-geometry-v3",
+      choiceModel: shaded ? "shaded-geometry-v4" : "dimensional-geometry-v3",
       geometryVariation: "continuous-parameters",
       modelTier: complexModel ? "golden-complex-v3" : "foundation-v2",
       faceCount: polyhedron.faces.length,

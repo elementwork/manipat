@@ -6,6 +6,8 @@ It generates all six PAT categories from mathematical/discrete ground-truth mode
 
 > ManipAT is an independent practice-content generator and engineering project. It is not an official DAT product and is not affiliated with the American Dental Association or any test administrator.
 
+Engine **0.2.0** adds independent punch tracing, visible cube columns, shaded nets and closer distractors. See the [generator audit](docs/GENERATOR_AUDIT.md) for numeric difficulty controls, validation scope and replay compatibility.
+
 ## What it can generate
 
 | Category | CLI name | Default full-set count | Interactive learning view |
@@ -228,7 +230,7 @@ Or an exact weighted mix:
 
 Difficulty changes actual source-question parameters such as model complexity, angle separation, fold count, projection information, voxel structure, and distractor geometry. It is not merely a label.
 
-See the [User Guide](docs/USER_GUIDE.md#7-difficulty-control) for per-category difficulty overrides and config-file examples.
+See the [User Guide](docs/USER_GUIDE.md#6-difficulty-control) for per-category difficulty overrides and config-file examples.
 
 ## Useful commands
 

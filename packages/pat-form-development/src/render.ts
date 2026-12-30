@@ -19,7 +19,7 @@ const extentOf = (polygon: readonly Vec2[]): number => {
 };
 
 const patternElements = (polygon: readonly Vec2[], pattern: FacePattern | undefined): readonly SvgElement[] => {
-  if (pattern === undefined) return [];
+  if (pattern === undefined || pattern.kind === "shade") return [];
   const center = centerOf(polygon);
   const extent = extentOf(polygon);
   if (pattern.kind === "dot") {
@@ -55,7 +55,7 @@ export const renderNet = (net: PolyhedronNet, patterns: Readonly<Record<string, 
     description: "Flat pattern to fold into a three-dimensional form",
     children: net.faces.flatMap(({ faceId, polygon }) => [
       svgPolygon(polygon, {
-        fill: "white",
+        fill: patterns[faceId]?.kind === "shade" ? "#555" : "white",
         stroke: "black",
         "stroke-linejoin": "round",
         "stroke-width": 0.045,
@@ -126,11 +126,10 @@ const CAMERA_VECTOR: Vec3 = [1, 1, 1];
  * Face orientation is derived from the solid centroid rather than vertex winding
  * because legacy and generated prism families do not all use the same winding.
  */
-export const renderFoldedChoice = (
+export const projectFaces = (
   polyhedron: LogicalPolyhedron,
-  choice: Omit<FormDevelopmentChoice, "svg">,
-  title: string,
-): string => {
+  choice: Pick<FormDevelopmentChoice, "vertices" | "viewQuarterTurns" | "chirality">,
+) => {
   const sourceVertices = choice.vertices !== undefined && choice.vertices.length === polyhedron.vertices.length
     ? choice.vertices
     : polyhedron.vertices;
@@ -149,6 +148,15 @@ export const renderFoldedChoice = (
     return [{ face, polygon, depth }];
   }).sort((a, b) => a.depth - b.depth);
 
+  return visibleFaces;
+};
+
+export const renderFoldedChoice = (
+  polyhedron: LogicalPolyhedron,
+  choice: Omit<FormDevelopmentChoice, "svg">,
+  title: string,
+): string => {
+  const visibleFaces = projectFaces(polyhedron, choice);
   if (visibleFaces.length === 0) throw new Error("Form-development choice has no visible faces");
   const points = visibleFaces.flatMap(({ polygon }) => polygon);
   const minX = Math.min(...points.map(([x]) => x));
@@ -163,7 +171,7 @@ export const renderFoldedChoice = (
     description: "Closed folded solid rendered from camera-facing opaque faces",
     children: visibleFaces.flatMap(({ face, polygon }) => [
       svgPolygon(polygon, {
-        fill: "white",
+        fill: choice.patterns[face.id]?.kind === "shade" ? "#555" : "white",
         stroke: "black",
         "stroke-linejoin": "round",
         "stroke-width": 0.05,

@@ -199,6 +199,7 @@ export const generateApertureDistractors = (
   correct: CanonicalSection2D,
   validPrincipalProjections: readonly CanonicalSection2D[] = [correct],
   count = 4,
+  difficulty = 3,
 ): readonly ApertureDistractor[] => {
   const primary: Candidate[] = [];
 
@@ -265,6 +266,19 @@ export const generateApertureDistractors = (
 
   const fingerprints = new Set([silhouetteFingerprint(correct)]);
   const selected: ApertureDistractor[] = [];
+  // Change both dimensions in opposite directions. The key should not be
+  // identifiable by choosing the largest contour.
+  if (difficulty >= 3) {
+    const delta = difficulty === 5 ? 0.065 : difficulty === 4 ? 0.09 : 0.12;
+    const scales: readonly Vec2[] = [[1 - delta, 1 + delta], [1 + delta, 1 - delta],
+      [1 - delta, 1], [1, 1 - delta]];
+    const close = scales.map(([sx, sy]): Candidate => ({
+      silhouette: scaleAroundCenter(correct, sx, sy),
+      reason: { type: "too-narrow", details: { mutation: "near-proportion", factorX: sx, factorY: sy } },
+    }));
+    const nearby = admitCandidates(close, correct, validPrincipalProjections, fingerprints);
+    extendSelection(selected, nearby, correct, Math.min(count, difficulty - 2));
+  }
   const primaryEligible = admitCandidates(primary, correct, validPrincipalProjections, fingerprints);
   extendSelection(selected, primaryEligible, correct, count);
 

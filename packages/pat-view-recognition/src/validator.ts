@@ -43,10 +43,12 @@ export const validateTfeQuestion = (question: TfeQuestion): TfeValidationResult 
   const targetSegments = correct === undefined ? 0 : correct.visible.length + correct.hidden.length;
   const minimumSegments = question.difficulty.band <= 1 ? 4 : question.difficulty.band <= 3 ? 5 : 6;
   const checks = [
+    check("view-roles", new Set([question.prompt.missingView, ...question.prompt.givenViews.map(v => v.name)]).size === 3
+      && question.choices.every(c => c.name === question.prompt.missingView)),
     check("given-view-count", question.prompt.givenViews.length === 2),
     check("choice-count", question.choices.length === 4),
     check("unique-choices", new Set(canonicalFingerprints).size === 4),
-    check("unique-rendered-choices", new Set(question.choices.map(({ svg }) => svg)).size === question.choices.length),
+    check("unique-rendered-choices", new Set(question.choices.map(({ svg }) => svg.replace(/<title>.*?<\/title>/gu, ""))).size === question.choices.length),
     check("structural-choice-separation", choiceDifferences.length === 3 && choiceDifferences.every((difference) => difference >= 2)),
     check("distractor-variety", mutationTypes.size >= 2),
     check("target-information", targetSegments >= minimumSegments),

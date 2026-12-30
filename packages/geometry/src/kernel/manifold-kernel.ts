@@ -172,7 +172,8 @@ export class ManifoldKernel implements GeometryKernel {
         height,
         divisions,
         twistDegrees,
-        scaleTop,
+        // The WASM binding interprets a scalar as [s, 0], collapsing the top edge.
+        typeof scaleTop === "number" ? [scaleTop, scaleTop] : scaleTop,
         center,
       ),
     );

@@ -25,7 +25,7 @@ describe("Three.js renderer foundations", () => {
 
   it("creates canonical orthographic cameras", () => {
     const front = createFrontCamera({ distance: 100 });
-    expect(front.position.toArray()).toEqual([0, 100, 0]);
+    expect(front.position.toArray()).toEqual([0, -100, 0]);
 
     const isometric = createIsometricOrthographicCamera({ distance: 90 });
     expect(isometric.position.length()).toBeCloseTo(90);

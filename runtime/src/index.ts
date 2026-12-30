@@ -88,17 +88,17 @@ const assertStaticSvg = (svg: string): string => {
 const promptText = (question: AnyPatQuestion): string => {
   switch (question.type) {
     case "aperture":
-      return "Which opening could the object pass through?";
+      return "Which opening exactly matches a principal silhouette of the object?";
     case "view-recognition":
-      return "Which option is the missing orthographic view?";
+      return `Which option is the missing ${question.prompt.missingView} view?`;
     case "angle":
       return "Rank the angles from smallest to largest.";
     case "paper-folding":
       return "Which pattern results when the paper is fully unfolded?";
     case "cube-counting":
-      return `How many cubes have exactly ${question.prompt.targetPaintedFaces} painted faces?`;
+      return `How many cubes have exactly ${question.prompt.targetPaintedFaces} painted faces, excluding the resting bottom?`;
     case "form-development":
-      return "Which 3D solid can be formed from the net?";
+      return "Which solid folds from this net with the printed side facing out?";
     default:
       return question satisfies never;
   }

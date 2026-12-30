@@ -1,6 +1,6 @@
 import { EPS, type ValidationCheck, type Vec2 } from "@manipat/core";
 import { applyFold, createInitialFoldState, signedDistanceFromFold } from "./fold.js";
-import { solvePaperFoldingQuestion } from "./solver.js";
+import { holeKey, solvePaperFoldingQuestion } from "./solver.js";
 import type { PaperFoldingQuestion, PaperFoldingValidationResult } from "./types.js";
 
 const check = (id: string, passed: boolean): ValidationCheck => ({ id, passed, severity: "error" });
@@ -43,12 +43,15 @@ export const validatePaperFoldingQuestion = (
     check("fold-count", question.prompt.folds.length >= 1 && question.prompt.folds.length <= 3),
     check("effective-folds", foldsReduceState(question)),
     check("choice-count", question.choices.length === 5),
-    check("unique-choices", new Set(question.choices.map(({ fingerprint }) => fingerprint)).size === 5),
+    check("unique-choices", new Set(question.choices.map(({ holes }) => holeKey(holes))).size === 5),
     check("choice-diversity", wrongDistances.every((distance) => distance >= 1)
       && wrongDistances.filter((distance) => distance >= 2).length >= 2),
     check("exactly-one-answer", matches.length === 1),
     check("correct-index", matches[0] === question.correctChoiceIndex),
-    check("grid-holes", allHoles.every(onGrid)),
+    check("grid-holes", allHoles.every(onGrid) && question.choices.every(({ holes }) =>
+      holes.length > 0 && new Set(holes.map(pointKey)).size === holes.length)),
+    check("valid-punches", question.prompt.punches.every(onGrid)
+      && new Set(question.prompt.punches.map(pointKey)).size === question.prompt.punches.length),
     check("punch-off-boundaries", question.prompt.punches.every((point) =>
       question.prompt.folds.every(({ line }) => Math.abs(signedDistanceFromFold(point, line)) > EPS.point))),
     check("renderable", question.prompt.stepSvgs.every((svg) => svg.startsWith("<svg"))

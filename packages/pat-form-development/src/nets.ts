@@ -456,7 +456,7 @@ export const verifyNet = (
   const adjacency = buildFaceAdjacency(polyhedron);
   const faceIds = new Set(polyhedron.faces.map(({ id }) => id));
   const netIds = new Set(net.faces.map(({ faceId }) => faceId));
-  if (netIds.size !== faceIds.size || [...faceIds].some((id) => !netIds.has(id))) errors.push("Net does not contain every face exactly once");
+  if (net.faces.length !== faceIds.size || netIds.size !== faceIds.size || [...faceIds].some((id) => !netIds.has(id))) errors.push("Net does not contain every face exactly once");
   if (net.connections.length !== polyhedron.faces.length - 1) errors.push("Net connections do not form a spanning tree");
   if (net.connections.some(({ faceA, faceB }) => !areFacesAdjacent(adjacency, faceA, faceB))) errors.push("Net contains a non-adjacent face connection");
   const reached = new Set<string>([net.faces[0]?.faceId ?? ""]);

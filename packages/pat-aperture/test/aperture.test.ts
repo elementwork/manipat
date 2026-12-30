@@ -1,9 +1,18 @@
 import { canonicalStringify, type JsonValue } from "@manipat/core";
 import { describe, expect, it } from "vitest";
 import {
+  apertureContains,
   createApertureGenerator,
   validateApertureQuestion,
 } from "../src/index.js";
+
+it("rejects an edge bridging a concave notch even when all vertices fit", () => {
+  const bounds = { min: [0, 0], max: [6, 6] } as const;
+  const opening = { bounds, polygons: [[[0, 0], [6, 0], [6, 6], [4, 6], [4, 2], [2, 2], [2, 6], [0, 6]]] } as const;
+  const bridge = { bounds, polygons: [[[1, 1], [5, 1], [5, 5], [1, 5]]] } as const;
+  expect(apertureContains(opening, bridge)).toBe(false);
+  expect(apertureContains(opening, opening)).toBe(true);
+});
 
 describe("ApertureGenerator", () => {
   it("reproduces complete questions from a seed", async () => {
@@ -50,4 +59,13 @@ describe("ApertureGenerator", () => {
     };
     expect(validateApertureQuestion(tampered).passed).toBe(false);
   });
+});
+it("offers close proportion traps on expert items", async () => {
+  const generator = await createApertureGenerator();
+  let close = 0;
+  for (let i = 0; i < 40; ++i) {
+    const q = generator.generate(`close-${i}`, 5);
+    close += q.choices.filter(c => c.distractorReason?.details?.mutation === "near-proportion").length;
+  }
+  expect(close).toBeGreaterThan(40);
 });

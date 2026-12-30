@@ -49,7 +49,7 @@ export class PatEngine {
   public constructor(
     aperture?: ApertureGenerator,
     tfe?: TfeGenerator,
-    engineVersion = "0.1.0",
+    engineVersion = "0.2.0",
   ) {
     this.#aperture = aperture;
     this.#tfe = tfe;
@@ -180,5 +180,5 @@ export const createPatEngine = async (
 ): Promise<PatEngine> => new PatEngine(
   undefined,
   undefined,
-  options.engineVersion ?? "0.1.0",
+  options.engineVersion ?? "0.2.0",
 );

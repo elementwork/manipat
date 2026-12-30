@@ -15,6 +15,8 @@ export type TfeDistractorMutation =
   | "shorten-line"
   | "visibility-flip"
   | "mirror-view"
+  | "feature-offset"
+  | "offset-and-visibility"
   | "dimension-change"
   | "add-edge"
   | "delete-edge";

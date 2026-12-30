@@ -1,7 +1,7 @@
 import type { PatQuestion, ValidationCheck, Vec2, Vec3 } from "@manipat/core";
 
 export interface FacePattern {
-  readonly kind: "dot" | "stripe" | "triangle";
+  readonly kind: "shade" | "dot" | "stripe" | "triangle";
   readonly rotationQuarterTurns: 0 | 1 | 2 | 3;
 }
 

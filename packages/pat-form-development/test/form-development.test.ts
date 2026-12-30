@@ -41,7 +41,10 @@ describe("form development", () => {
         const visibleFaceCount = svg.match(/<polygon\b/gu)?.length ?? 0;
         return visibleFaceCount >= 3 && visibleFaceCount < question.prompt.polyhedron.faces.length;
       })).toBe(true);
-      expect(question.explanation.markedFaces).toEqual([]);
+      if (band === 5) {
+        expect(question.explanation.markedFaces).toHaveLength(3);
+        expect(question.prompt.svg.match(/fill="#555"/gu)).toHaveLength(3);
+      } else if (band < 4) expect(question.explanation.markedFaces).toEqual([]);
       expect(question.metadata.geometryVariation).toBe("continuous-parameters");
       expect(["strip-split-a", "strip-split-b", "fan-hub"]).toContain(question.metadata.netLayoutStyle);
       if (band >= 4) {
@@ -63,4 +66,11 @@ describe("form development", () => {
     expect(netLayouts).toEqual(new Set(["strip-split-a", "strip-split-b", "fan-hub"]));
     expect(geometries.size).toBeGreaterThan(1_900);
   }, 120_000);
+});
+
+it("rejects a visible shading error even on a dimensionally exact choice", () => {
+  const q = generateFormDevelopmentQuestion("shaded", 5);
+  expect(q.explanation.markedFaces.length).toBeGreaterThan(1);
+  const choices = q.choices.map((c, i) => i === q.correctChoiceIndex ? { ...c, patterns: {} } : c);
+  expect(validateFormDevelopmentQuestion({ ...q, choices }).passed).toBe(false);
 });

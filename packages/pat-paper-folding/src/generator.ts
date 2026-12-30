@@ -13,6 +13,7 @@ import {
   signedDistanceFromFold,
   unfoldPunches,
 } from "./fold.js";
+import { tracePunch } from "./solver.js";
 import { renderFoldStep, renderHolePattern } from "./render.js";
 import type {
   FoldInstruction,
@@ -24,6 +25,10 @@ import { validatePaperFoldingQuestion } from "./validator.js";
 
 const SQRT_HALF = Math.SQRT1_2;
 const FOLD_POOL: readonly FoldInstruction[] = [
+  { id: "corner-diagonal-nw", line: { point: [0, 2], unitDirection: [SQRT_HALF, -SQRT_HALF] }, movingSide: -1 },
+  { id: "corner-diagonal-se", line: { point: [4, 2], unitDirection: [SQRT_HALF, -SQRT_HALF] }, movingSide: 1 },
+  { id: "corner-diagonal-sw", line: { point: [0, 2], unitDirection: [SQRT_HALF, SQRT_HALF] }, movingSide: 1 },
+  { id: "corner-diagonal-ne", line: { point: [2, 0], unitDirection: [SQRT_HALF, SQRT_HALF] }, movingSide: -1 },
   { id: "center-right-left", line: { point: [2, 0], unitDirection: [0, 1] }, movingSide: -1 },
   { id: "center-left-right", line: { point: [2, 0], unitDirection: [0, 1] }, movingSide: 1 },
   { id: "quarter-left-in", line: { point: [1, 0], unitDirection: [0, 1] }, movingSide: 1 },
@@ -78,7 +83,7 @@ const tryCreateFoldProgram = (
   const folds: FoldInstruction[] = [];
   for (let step = 0; step < count; step += 1) {
     const candidates = FOLD_POOL.filter((candidate) =>
-      !usedLines.has(lineKey(candidate)) && validFold(state, candidate));
+      (difficulty >= 2 || !candidate.id.includes("diagonal")) && !usedLines.has(lineKey(candidate)) && validFold(state, candidate));
     if (candidates.length === 0) return undefined;
     const selected = random.fork(`fold-${step}`).pick(candidates);
     folds.push(selected);
@@ -98,16 +103,28 @@ const selectFoldProgram = (
   random: RandomSource,
   difficulty: 1 | 2 | 3 | 4 | 5,
 ): SelectedFoldProgram => {
-  for (let attempt = 0; attempt < 32; attempt += 1) {
+  for (let attempt = 0; attempt < 128; attempt += 1) {
     const folds = tryCreateFoldProgram(random.fork(`program-${attempt}`), difficulty);
     if (folds === undefined) continue;
+    const diagonals = folds.filter(f => f.id.includes("diagonal")).length;
+    if (difficulty === 5 && (diagonals === 0 || diagonals === folds.length)) continue;
     const folded = folds.reduce(applyFold, createInitialFoldState());
     const locations = [...new Map(folded.layers.map(({ currentCenter }) => [
       pointKey(currentCenter),
       currentCenter,
     ])).values()].filter((point) => folds.every(({ line }) =>
       Math.abs(signedDistanceFromFold(point, line)) > 0.1));
-    if (locations.length > 0) return { folds, folded, locations };
+    const safe = random.fork(`punches-${attempt}`).shuffle(locations.filter(point =>
+      tracePunch(folds, point).length >= (difficulty >= 4 ? 2 : 1)));
+    const count = difficulty >= 4 ? 2 : 1;
+    for (let i = 0; i + count <= safe.length; i++) {
+      const points = safe.slice(i, i + count);
+      const hit = folded.layers.filter(l => points.some(p => pointKey(p) === pointKey(l.currentCenter)));
+      if (hit.length < 2 || hit.length > 12) continue;
+      if (difficulty >= 3 && !folds.every((_, step) =>
+        hit.some(l => l.transformHistory[step]?.reflected))) continue;
+      return { folds, folded, locations: points };
+    }
   }
   throw new Error("Could not construct a state-valid fold program with an unambiguous punch location");
 };
@@ -136,6 +153,19 @@ const distractorPatterns = (
 ): readonly { holes: readonly Vec2[]; mutation: string }[] => {
   const correctKeys = new Set(correct.map(pointKey));
   const available = allGridPoints().filter((point) => !correctKeys.has(pointKey(point)));
+  if (difficulty >= 4 && correct.length >= 3 && available.length >= 3) {
+    // Rotate a window around five disputed cells. Each variable cell
+    // occurs equally often and each option has the same distance profile.
+    const width = random.fork("window").int(2, 3);
+    const ordered = random.fork("vary-holes").shuffle(correct);
+    const fixed = ordered.slice(width);
+    const ring = [...ordered.slice(0, width), ...random.fork("vary-blanks").shuffle(available).slice(0, 5 - width)];
+    return [1, 2, 3, 4].map(start => ({
+      holes: [...fixed, ...ring.concat(ring).slice(start, start + width)]
+        .sort((a, b) => a[1] - b[1] || a[0] - b[0]),
+      mutation: "shifted-reflections",
+    }));
+  }
   const candidates: Array<{ holes: readonly Vec2[]; mutation: string }> = [];
   candidates.push({ holes: correct.map(([x, y]): Vec2 => [4 - x, y]), mutation: "wrong-horizontal-symmetry" });
   candidates.push({ holes: correct.map(([x, y]): Vec2 => [x, 4 - y]), mutation: "wrong-vertical-symmetry" });
@@ -168,7 +198,7 @@ const distractorPatterns = (
     const holes = [...new Map(candidate.holes.map((point) => [pointKey(point), point])).values()]
       .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
     const fingerprint = patternFingerprint(holes);
-    if (fingerprint !== correctFingerprint) unique.set(fingerprint, { holes, mutation: candidate.mutation });
+    if (holes.length && fingerprint !== correctFingerprint) unique.set(fingerprint, { holes, mutation: candidate.mutation });
   }
 
   const pool = random.fork("distractor-order").shuffle([...unique.values()]);
@@ -215,10 +245,7 @@ export const generatePaperFoldingQuestion = (
   difficulty: 1 | 2 | 3 | 4 | 5 = 3,
 ): PaperFoldingQuestion => {
   const random = createRandomSource(seed);
-  const { folds, locations } = selectFoldProgram(random.fork("folds"), difficulty);
-  const folded = folds.reduce(applyFold, createInitialFoldState());
-  const punchCount = difficulty >= 4 && locations.length > 1 ? 2 : 1;
-  const punches = random.fork("punches").shuffle(locations).slice(0, punchCount);
+  const { folds, folded, locations: punches } = selectFoldProgram(random.fork("folds"), difficulty);
   const punched = punchState(folded, punches);
   const correctHoles = unfoldPunches(punched);
   const correctFingerprint = patternFingerprint(correctHoles);
@@ -243,11 +270,11 @@ export const generatePaperFoldingQuestion = (
   const questionFingerprint = fingerprint64(canonicalStringify({ folds, punches } as unknown as JsonValue));
   const base: PaperFoldingQuestion = {
     id: `paper-folding-${questionFingerprint}`,
-    engineVersion: "0.1.0",
+    engineVersion: "0.2.0",
     type: "paper-folding",
     seed,
     templateId: `state-valid-${folds.map(({ id }) => id).join("-")}`,
-    templateVersion: 2,
+    templateVersion: 3,
     prompt: {
       folds,
       punches,
@@ -269,7 +296,7 @@ export const generatePaperFoldingQuestion = (
     },
     validation: { passed: false, checks: [] },
     fingerprints: { pattern: correctFingerprint, question: questionFingerprint },
-    metadata: { gridSize: 4, layerCount: 16, foldModel: "state-valid-v2" },
+    metadata: { gridSize: 4, layerCount: 16, foldModel: "crease-traced-v3" },
   };
   const validation = validatePaperFoldingQuestion(base);
   if (!validation.passed) throw new Error(`Paper folding validation failed: ${validation.checks.filter(({ passed }) => !passed).map(({ id }) => id).join(", ")}`);

@@ -17,7 +17,7 @@ describe("@manipat/runtime", () => {
     expect(runtime.getEngineInfo()).toMatchObject({
       runtimeVersion: MANIPAT_RUNTIME_VERSION,
       questionSchemaVersion: MANIPAT_QUESTION_SCHEMA_VERSION,
-      engineVersion: "0.1.0",
+      engineVersion: "0.2.0",
     });
     expect(generated.publicQuestion.category).toBe("angle");
     expect(generated.publicQuestion.choiceCount).toBe(4);

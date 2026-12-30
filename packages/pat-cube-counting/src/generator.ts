@@ -64,7 +64,9 @@ const buildStructure = (seed: string, difficulty: 1 | 2 | 3 | 4 | 5): VoxelStruc
     random.fork("tower-columns").shuffle(footprint).slice(0, towerBudget).map(columnKey),
   );
 
-  for (const column of footprint) {
+  // Construct from the camera toward the back. Raise a rear column
+  // just enough to keep at least half its top diamond visible.
+  for (const column of [...footprint].reverse()) {
     const local = random.fork(`height-${column.x}-${column.y}`);
     let height = 1;
     if (towerKeys.has(columnKey(column))) {
@@ -72,6 +74,7 @@ const buildStructure = (seed: string, difficulty: 1 | 2 | 3 | 4 | 5): VoxelStruc
     } else if (difficulty >= 3 && local.float(0, 1) < 0.22) {
       height = 2;
     }
+    while (height < maximumHeight && !structure.hasVisibleTop(column.x, column.y, height)) height++;
     for (let z = 0; z < height; z += 1) structure.add(column.x, column.y, z);
   }
 
@@ -153,15 +156,9 @@ export const generateCubeCountingFigure = (
   difficulty: 1 | 2 | 3 | 4 | 5 = 3,
 ): CubeCountingFigure => figureFromStructure(acceptedStructure(seed, difficulty, 3).structure);
 
-const answerChoices = (correct: number, total: number): readonly number[] => {
-  const values = [correct];
-  for (let delta = 1; values.length < 5; delta += 1) {
-    for (const candidate of [correct - delta, correct + delta]) {
-      if (candidate >= 0 && candidate <= total && !values.includes(candidate)) values.push(candidate);
-      if (values.length === 5) break;
-    }
-  }
-  return values;
+const answerChoices = (correct: number, total: number, random: RandomSource): readonly number[] => {
+  const start = random.int(Math.max(0, correct - 4), Math.min(correct, total - 4));
+  return random.shuffle(Array.from({ length: 5 }, (_, i) => start + i));
 };
 
 export const generateCubeCountingSet = (
@@ -174,15 +171,15 @@ export const generateCubeCountingSet = (
   const figure = figureFromStructure(structure);
   return createRandomSource(seed).fork("targets").shuffle(eligible).slice(0, questionCount).map((target) => {
     const correct = solution.counts[target] ?? 0;
-    const choices = createRandomSource(seed).fork(`choices-${target}`).shuffle(answerChoices(correct, structure.size));
+    const choices = answerChoices(correct, structure.size, createRandomSource(seed).fork(`choices-${target}`));
     const correctChoiceIndex = choices.indexOf(correct);
     const base: CubeCountingQuestion = {
       id: `${figure.id}-faces-${target}`,
-      engineVersion: "0.1.0",
+      engineVersion: "0.2.0",
       type: "cube-counting",
       seed,
-      templateId: "sparse-supported-columns-v2",
-      templateVersion: 2,
+      templateId: "visible-supported-columns-v3",
+      templateVersion: 3,
       prompt: { figure, targetPaintedFaces: target },
       choices,
       correctChoiceIndex,

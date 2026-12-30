@@ -35,6 +35,13 @@ describe("offline CLI", () => {
     const validation = await execFileAsync(process.execPath, [cli, "validate", first]);
     expect(JSON.parse(validation.stdout)).toMatchObject({ passed: true, questionCount: 6 });
 
+    const persisted = JSON.parse(validation.stdout) as { results: { replay: boolean }[] };
+    expect(persisted.results.every(result => result.replay)).toBe(true);
+    const tampered = path.join(path.dirname(first), "tampered.html");
+    await writeFile(tampered, firstHtml.replaceAll("Angle discrimination question", "Edited prompt"));
+    await expect(execFileAsync(process.execPath, [cli, "validate", tampered]))
+      .rejects.toMatchObject({ stdout: expect.stringContaining("seed-replay") });
+
     const allRuntime = await execFileAsync(process.execPath, [viewerCli, first, "--dry-run"]);
     const allSummary = JSON.parse(allRuntime.stdout) as {
       questionCount: number;

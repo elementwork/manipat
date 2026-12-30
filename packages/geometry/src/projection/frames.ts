@@ -7,7 +7,7 @@ export interface ProjectionFrame {
 }
 
 export const FRONT_FRAME = Object.freeze({
-  viewDirection: [0, -1, 0],
+  viewDirection: [0, 1, 0],
   imageRight: [1, 0, 0],
   imageUp: [0, 0, 1],
 } as const satisfies ProjectionFrame);

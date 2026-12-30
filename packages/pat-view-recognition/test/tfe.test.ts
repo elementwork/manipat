@@ -57,3 +57,17 @@ describe("TfeGenerator", () => {
     expect(mutationKinds).toContain("visibility-flip");
   }, 180_000);
 });
+
+it("uses internal dimension changes without moving the envelope", async () => {
+  const generator = await createTfeGenerator();
+  let internal = 0;
+  for (let i = 0; i < 40; i++) {
+    const q = generator.generate(`internal-${i}`, 5);
+    for (const c of q.choices) {
+      if (c.mutation !== "feature-offset") continue;
+      expect(c.view.bounds).toEqual(q.choices[q.correctChoiceIndex]!.view.bounds);
+      internal++;
+    }
+  }
+  expect(internal).toBeGreaterThan(20);
+});

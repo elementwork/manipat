@@ -41,10 +41,10 @@ const createCamera = (
   return camera;
 };
 
-/** Canonical FRONT_FRAME: camera at +Y looking along -Y. */
+/** Canonical FRONT_FRAME: camera at -Y looking along +Y. */
 export const createFrontCamera = (
   options?: OrthographicCameraOptions,
-): OrthographicCamera => createCamera([0, 1, 0], [0, 0, 1], options);
+): OrthographicCamera => createCamera([0, -1, 0], [0, 0, 1], options);
 
 /** Canonical TOP_FRAME: camera at +Z looking along -Z. */
 export const createTopCamera = (

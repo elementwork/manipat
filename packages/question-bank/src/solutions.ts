@@ -25,6 +25,7 @@ const list = (items: readonly string[]): string =>
   items.length === 0 ? "" : `<ul>${items.map((item) => `<li>${item}</li>`).join("")}</ul>`;
 
 const choiceLetterForId = (question: AnyPatQuestion, choiceId: string): string => {
+  if (/^[0-4]$/u.test(choiceId)) return answerLetter(Number(choiceId));
   const index = question.choices.findIndex((choice) =>
     typeof choice === "object" && choice !== null && "id" in choice && choice.id === choiceId);
   return index < 0 ? choiceId : answerLetter(index);
@@ -78,18 +79,18 @@ const correctChoiceArtwork = (question: AnyPatQuestion): string => {
 };
 
 const apertureExplanation = (question: Extract<AnyPatQuestion, { readonly type: "aperture" }>): string => {
-  const facts = question.explanation.facts.map(({ featureId, effect }) =>
-    `<strong>${escapeHtml(featureId)}</strong>: ${escapeHtml(effect)}`);
+  const [rx, ry] = question.prompt.orientationDegrees;
+  const axis = rx ? "front or back" : ry ? "side" : "top or bottom";
+  const target = question.choices[question.correctChoiceIndex]!.silhouette.bounds;
+  const width = target.max[0] - target.min[0];
+  const height = target.max[1] - target.min[1];
   const wrong = Object.entries(question.explanation.wrongChoices).map(([choiceId, reason]) => {
-    const feature = reason.featureId === undefined ? "" : `; feature ${escapeHtml(reason.featureId)}`;
-    const details = reason.details === undefined || Object.keys(reason.details).length === 0
-      ? ""
-      : `; ${escapeHtml(JSON.stringify(reason.details))}`;
-    return `<strong>${escapeHtml(choiceLetterForId(question, choiceId))}</strong>: ${escapeHtml(titleCase(reason.type))}${feature}${details}`;
+    const details = reason.details;
+    const factors = typeof details?.factorX === "number" && typeof details.factorY === "number"
+      ? ` (width ${Math.round(100 * details.factorX)}%, height ${Math.round(100 * details.factorY)}% of the target)` : "";
+    return `<strong>${escapeHtml(choiceLetterForId(question, choiceId))}</strong> — ${escapeHtml(titleCase(reason.type))}${factors}`;
   });
-  return `<p>The correct aperture matches the object's exact projected silhouette in the target orientation.</p>${
-    facts.length === 0 ? "" : `<h4>Projection facts</h4>${list(facts)}`
-  }${wrong.length === 0 ? "" : `<h4>Why the distractors fail</h4>${list(wrong)}`}`;
+  return `<p>Look along the <strong>${axis}</strong> axis. Trace the outer contour, ignoring internal seams. The outline is ${formatNumber(width / height)} times as wide as it is tall in this orientation.</p><h4>Why the distractors fail</h4>${list(wrong)}`;
 };
 
 const tfeExplanation = (question: Extract<AnyPatQuestion, { readonly type: "view-recognition" }>): string => {
@@ -117,7 +118,7 @@ const paperExplanation = (question: Extract<AnyPatQuestion, { readonly type: "pa
   const punches = Object.entries(question.explanation.punchLayers).map(([punchId, layers]) =>
     `<strong>${escapeHtml(punchId)}</strong>: penetrates ${layers.length} layer${layers.length === 1 ? "" : "s"}`);
   const holes = question.explanation.finalHoles.map((point) => escapeHtml(formatPoint2(point)));
-  return `<p>Undo the folds in reverse order. Every punched layer reflects across each fold line that affected it, producing the final symmetric hole pattern.</p>${
+  return `<p>Undo the folds in reverse order. Every punched layer reflects across each fold line that affected it, producing the final hole pattern.</p>${
     unfold.length === 0 ? "" : `<h4>Reverse-unfold order</h4>${list(unfold)}`
   }${punches.length === 0 ? "" : `<h4>Punch depth</h4>${list(punches)}`
   }${holes.length === 0 ? "" : `<h4>Final hole centers</h4>${list(holes)}`}`;
@@ -134,12 +135,24 @@ const cubeExplanation = (question: Extract<AnyPatQuestion, { readonly type: "cub
 };
 
 const formExplanation = (question: Extract<AnyPatQuestion, { readonly type: "form-development" }>): string => {
-  const marked = question.explanation.markedFaces.map((faceId) => escapeHtml(faceId));
-  const adjacency = question.explanation.adjacency.map(({ faceA, faceB, sharedVertexIds }) =>
-    `<strong>${escapeHtml(faceA)}</strong> ↔ <strong>${escapeHtml(faceB)}</strong> along vertices ${sharedVertexIds[0]}–${sharedVertexIds[1]}`);
-  return `<p>The correct solid preserves the net's face adjacency, pattern orientation, and original chirality when folded.</p>${
-    marked.length === 0 ? "" : `<h4>Marked faces</h4>${list(marked)}`
-  }${adjacency.length === 0 ? "" : `<h4>Required face adjacencies</h4>${list(adjacency)}`}`;
+  const marked = question.explanation.markedFaces;
+  const adjacentMarks = question.explanation.adjacency.filter(({ faceA, faceB }) =>
+    question.explanation.markedFaces.includes(faceA) && question.explanation.markedFaces.includes(faceB)).length;
+  const reasons = question.choices.flatMap((choice, index) => {
+    if (index === question.correctChoiceIndex) return [];
+    const changed = question.prompt.net.faces.filter(({ faceId, pattern }) =>
+      choice.patterns[faceId]?.kind !== pattern?.kind);
+    const issues = [
+      ...(choice.mutation && choice.mutation !== "swapped-shading" ? [titleCase(choice.mutation)] : []),
+      ...(changed.length ? ["shading moved between two panels"] : []),
+    ];
+    return issues.length ? [`<strong>${String.fromCharCode(65 + index)}</strong> — ${escapeHtml(issues.join(", "))}`] : [];
+  });
+  return `<p>Locate the two matching end profiles. Trace their edges in order around the strip of side panels. Each panel must retain its width and shading as the strip closes.</p>${
+    reasons.length ? `<h4>Why the distractors fail</h4>${list(reasons)}` : ""
+  }${
+    marked.length === 0 ? "" : `<p>After folding, the ${marked.length} shaded panels share ${adjacentMarks} edge${adjacentMarks === 1 ? "" : "s"} with one another. Some may be hidden in this view.</p>`
+  }`;
 };
 
 export const renderQuestionExplanationHtml = (question: AnyPatQuestion): string => {
@@ -182,7 +195,7 @@ const fullSolutions = (questions: readonly AnyPatQuestion[]): string => chunks(q
   }).join("");
 
 const solutionStyles = `<style id="manipat-solution-styles">
-.solution-key-page,.solution-page{page-break-before:always}.solution-key-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px 18px;padding:24px 18px}.solution-key-item{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #d7d7d7;padding:5px 2px;font:14px Arial,Helvetica,sans-serif}.solution-key-item span{color:#555}.solution-stack{display:grid;grid-template-rows:1fr 1fr;gap:12px;min-height:9in;padding:8px 0}.solution-card{border:1px solid #cfcfcf;border-radius:6px;padding:12px 14px;break-inside:avoid;overflow:hidden}.solution-card header{display:flex;justify-content:space-between;align-items:baseline;gap:16px;border-bottom:1px solid #e1e1e1;padding-bottom:7px;margin-bottom:8px;font:14px Arial,Helvetica,sans-serif}.solution-card header span{font-weight:700}.solution-card header strong{font-size:15px}.solution-choice-art{display:flex;justify-content:center;align-items:center;min-height:95px;max-height:165px;margin:4px auto 8px}.solution-choice-art svg{display:block;max-width:260px;max-height:160px;width:auto;height:auto}.solution-explanation{font:12.5px/1.4 Arial,Helvetica,sans-serif;color:#222}.solution-explanation p{margin:5px 0 7px}.solution-explanation h4{margin:8px 0 3px;font-size:12.5px}.solution-explanation ul{margin:3px 0 5px 18px;padding:0}.solution-explanation li{margin:2px 0}@media screen{.solution-key-page,.solution-page{background:#fff}}@media print{.solution-card{box-shadow:none}}
+.solution-key-page,.solution-page{page-break-before:always}.solution-key-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px 18px;padding:24px 18px}.solution-key-item{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #d7d7d7;padding:5px 2px;font:14px Arial,Helvetica,sans-serif}.solution-key-item span{color:#555}.solution-stack{display:grid;grid-template-rows:auto auto;gap:12px;min-height:9in;padding:8px 0}.solution-card{border:1px solid #cfcfcf;border-radius:6px;padding:12px 14px;break-inside:avoid;display:flow-root}.solution-card header{display:flex;justify-content:space-between;align-items:baseline;gap:16px;border-bottom:1px solid #e1e1e1;padding-bottom:7px;margin-bottom:8px;font:14px Arial,Helvetica,sans-serif}.solution-card header span{font-weight:700}.solution-card header strong{font-size:15px}.solution-choice-art{display:flex;justify-content:center;align-items:center;float:right;width:30%;height:148px;margin:4px 0 8px 12px}.solution-choice-art svg{display:block;width:100%;height:100%}.solution-explanation{font:12.5px/1.4 Arial,Helvetica,sans-serif;color:#222}.solution-explanation p{margin:5px 0 7px}.solution-explanation h4{margin:8px 0 3px;font-size:12.5px}.solution-explanation ul{margin:3px 0 5px 18px;padding:0}.solution-explanation li{margin:2px 0}@media screen{.solution-key-page,.solution-page{background:#fff}}@media print{.solution-card{box-shadow:none}}
 </style>`;
 
 export const augmentExamHtmlWithSolutions = (

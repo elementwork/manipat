@@ -23,7 +23,7 @@ interface EmbeddedExam {
 const CATEGORY_DETAILS: Readonly<Record<PatQuestionType, { readonly title: string; readonly directions: string }>> = {
   aperture: {
     title: "Apertures",
-    directions: "Select the one opening through which the object could pass.",
+    directions: "Choose the exact outline of a principal view. Orient the object first, then pass it straight through without turning.",
   },
   "view-recognition": {
     title: "View Recognition",
@@ -43,7 +43,7 @@ const CATEGORY_DETAILS: Readonly<Record<PatQuestionType, { readonly title: strin
   },
   "form-development": {
     title: "Spatial Relations",
-    directions: "Select the three-dimensional solid that can be formed by folding the flat pattern.",
+    directions: "Fold the pattern with the printed side facing out. Match the proportions and any shaded faces.",
   },
 };
 
@@ -111,7 +111,7 @@ const rowSvg = (question: AnyPatQuestion, number: number): string => {
         return `${label}${positionedSvg(view.svg, x - 96, y + 18, 192, 142)}`;
       }).join("");
       const choices = question.choices.map((choice, index) =>
-        cell(panelW + cw * index, cw, answerLetter(index), positionedSvg(choice.svg, panelW + cw * index + 8, 30, cw - 16, 292), rowH - 2)).join("");
+        cell(panelW + cw * index, cw, answerLetter(index), positionedSvg(choice.svg, panelW + cw * (index + 0.5) - 71, 30, 142, 292), rowH - 2)).join("");
       return `<svg aria-label="${escapeHtml(title)}" class="question-row" role="img" viewBox="0 0 1225 ${rowH}" xmlns="http://www.w3.org/2000/svg"><title>${escapeHtml(title)}</title>${cell(0, panelW, "", `${cross}${prompt}`, rowH - 2)}${choices}</svg>`;
     }
     case "angle": {
@@ -129,12 +129,12 @@ const rowSvg = (question: AnyPatQuestion, number: number): string => {
       const steps = question.prompt.stepSvgs;
       const stepGap = 14;
       const stepsBlock = steps.map((step, index) => {
-        const x = 18 + index * (diagramSize + stepGap);
+        const x = (1225 - steps.length * (diagramSize + stepGap) + stepGap) / 2 + index * (diagramSize + stepGap);
         const label = index === steps.length - 1 ? "PUNCH" : `FOLD ${index + 1}`;
         return `${positionedSvg(step, x, 10, diagramSize, diagramSize)}${svgText(x + diagramSize / 2, 182, label, 10, "middle", "700")}`;
       }).join("");
       const choiceGap = 18;
-      const choiceStart = 18;
+      const choiceStart = (1225 - 5 * diagramSize - 4 * choiceGap) / 2;
       const choices = question.choices.map((choice, index) => {
         const x = choiceStart + index * (diagramSize + choiceGap);
         return `${positionedSvg(choice.svg, x, 198, diagramSize, diagramSize)}${svgText(x + diagramSize / 2, 370, answerLetter(index), 11, "middle", "700")}`;
@@ -195,8 +195,9 @@ const cubeGroup = (
     const sides = question.prompt.targetPaintedFaces;
     const sideWord = sides === 1 ? "side" : "sides";
     const y = 54 + index * 86;
-    const choices = question.choices.map((choice, choiceIndex) => `${answerLetter(choiceIndex)}) ${choice}`).join("     ");
-    return `${svgText(390, y, `${number}. How many cubes have exactly ${sides} ${sideWord} painted?`, 15, "start", "700")}${svgText(410, y + 35, choices, 14)}`;
+    const choices = question.choices.map((choice, choiceIndex) =>
+      svgText(410 + choiceIndex * 118, y + 35, `${answerLetter(choiceIndex)}) ${choice}`, 16)).join("");
+    return `${svgText(390, y, `${number}. How many cubes have exactly ${sides} ${sideWord} painted?`, 15, "start", "700")}${choices}`;
   }).join("");
   return `<article class="cube-figure-group"><svg aria-label="Cube counting shared figure" class="cube-group-svg" role="img" viewBox="0 0 1225 330" xmlns="http://www.w3.org/2000/svg"><rect fill="#fff" height="328" stroke="#222" stroke-width="1.25" width="1223" x="1" y="1"/>${figure}${rows}</svg></article>`;
 };
@@ -224,7 +225,7 @@ const answerSheet = (questions: readonly AnyPatQuestion[]): string => {
   return `<section class="exam-page answer-sheet${singlePageClass}"><header class="section-header"><div><strong>Answer Sheet</strong><span>Mark one answer for each question.</span></div></header><div class="answer-grid">${items}</div></section>`;
 };
 
-const coverPage = (questions: readonly AnyPatQuestion[], options: ExamHtmlOptions): string => `<section class="exam-page cover-page"><div class="cover-content"><p class="eyebrow">ManipAT</p><h1>Perceptual Ability Practice Test</h1><p class="cover-meta">${questions.length} questions · 60 minutes · printable full set</p><div class="cover-rule"></div><h2>Instructions</h2><p>Work through all six sections in order. Choose the single best answer for each question. Use the separate answer sheet to record responses.</p><dl><div><dt>Seed</dt><dd>${escapeHtml(options.seed)}</dd></div><div><dt>Profile</dt><dd>${escapeHtml(options.profile)}</dd></div><div><dt>Difficulty</dt><dd>${escapeHtml(options.difficulty)}</dd></div></dl></div></section>`;
+const coverPage = (questions: readonly AnyPatQuestion[], options: ExamHtmlOptions): string => `<section class="exam-page cover-page"><div class="cover-content"><p class="eyebrow">ManipAT</p><h1>Perceptual Ability Practice Test</h1><p class="cover-meta">${questions.length} questions · ${Math.ceil(questions.length * 2 / 3)} minutes · printable practice</p><div class="cover-rule"></div><h2>Instructions</h2><p>Work through the questions in order. Choose the single best answer for each question. Use the separate answer sheet to record responses.</p><dl><div><dt>Seed</dt><dd>${escapeHtml(options.seed)}</dd></div><div><dt>Profile</dt><dd>${escapeHtml(options.profile)}</dd></div><div><dt>Difficulty</dt><dd>${escapeHtml(options.difficulty)}</dd></div></dl></div></section>`;
 
 const style = String.raw`<style>
   :root{color-scheme:light;--ink:#111;--line:#222;--paper:#fff;--screen:#e8ebe9}*{box-sizing:border-box}html{background:var(--screen)}body{background:var(--screen);color:var(--ink);font-family:Arial,Helvetica,sans-serif;margin:0}.exam{margin:0 auto;max-width:8.5in}.exam-page{background:#fff;box-shadow:0 2px 14px #0002;margin:18px auto;min-height:11in;padding:.28in;width:8.5in}.section-header{align-items:flex-start;border-bottom:1.5px solid #111;display:flex;justify-content:space-between;margin-bottom:.1in;padding-bottom:.07in}.section-header div{display:flex;flex-direction:column;gap:2px}.section-header strong{font-size:13pt}.section-header span{font-size:7.5pt;line-height:1.25;max-width:6.6in}.section-header small{font-size:7pt;white-space:nowrap}.question-stack{display:flex;flex-direction:column}.exam-question{height:1.93in;position:relative}.category-view-recognition .exam-question{height:2.36in}.category-paper-folding .exam-question{height:2.36in}.question-number{font-size:7pt;font-weight:700;left:3px;position:absolute;top:3px;z-index:2}.question-row{display:block;height:100%;width:100%}.cube-stack{display:flex;flex-direction:column;gap:.06in}.cube-figure-group{height:2.28in}.cube-group-svg{display:block;height:100%;width:100%}.cover-page{align-items:center;display:flex;justify-content:center}.cover-content{max-width:6.6in}.eyebrow{font-size:11pt;font-weight:700;letter-spacing:.14em;text-transform:uppercase}.cover-content h1{font-size:28pt;margin:.1in 0}.cover-meta{font-size:12pt}.cover-rule{border-top:2px solid #111;margin:.45in 0}.cover-content h2{font-size:15pt}.cover-content p{font-size:10pt;line-height:1.5}.cover-content dl{border-top:1px solid #777;margin-top:.4in;padding-top:.2in}.cover-content dl div{display:grid;font-size:9pt;grid-template-columns:1.2in 1fr;margin:.08in 0}.cover-content dt{font-weight:700}.cover-content dd{margin:0}.answer-grid{display:grid;gap:.08in .18in;grid-template-columns:repeat(3,1fr);padding-top:.08in}.answer-item{align-items:center;border-bottom:1px solid #bbb;display:grid;font-size:8.5pt;grid-template-columns:.3in repeat(5,1fr);min-height:.25in}.answer-item span{text-align:center}

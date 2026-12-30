@@ -29,6 +29,22 @@ export class VoxelStructure {
     return this.#cubes.has(cubeKey(x, y, z));
   }
 
+  /** At each unit of depth along (1,1,1), both triangular halves
+   * traverse the diagonal voxel, then one of two lateral voxels.
+   * Supported columns let us stop at the highest occupied layer. */
+  public hasVisibleTop(x: number, y: number, height: number): boolean {
+    let left = true;
+    let right = true;
+    const maxZ = this.coordinates().reduce((max, c) => Math.max(max, c.z), -1);
+    for (let d = 1; height + d - 1 <= maxZ; d++) {
+      const z = height + d - 1;
+      if (this.has(x + d, y + d, z)) return false;
+      if (this.has(x + d - 1, y + d, z)) left = false;
+      if (this.has(x + d, y + d - 1, z)) right = false;
+    }
+    return left || right;
+  }
+
   public add(x: number, y: number, z: number): void {
     if (![x, y, z].every(Number.isInteger) || z < 0) {
       throw new RangeError("Voxel coordinates must be integers with z >= 0");
