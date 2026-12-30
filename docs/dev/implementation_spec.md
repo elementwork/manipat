@@ -1183,31 +1183,43 @@ For each logical 3D edge:
 
 ## 17.4 Hidden-line classification
 
-Preferred robust algorithm:
+Implemented batch 3 (2026-12-30): exact visible intervals, no sampling.
+For each logical edge parameterized by `t in [0,1]`, every candidate
+occluding triangle contributes the exact `t` interval where the projected
+point lies inside the triangle (barycentric half-planes, affine in `t`) and
+the triangle depth is strictly in front of the edge depth (affine depth
+difference). The union of occluded intervals complements to the visible
+intervals, so an occluder narrower than any fixed subdivision still splits
+the edge at its true endpoints. Classification is exact up to a
+scale-relative tolerance (`tol = model scale * 1e-7`, matching Float32 mesh
+quantization); depth differences within `tol` (coplanar/adjacent faces) do
+not occlude. `subdivisions`/`visibilityRule` options remain for call-site
+compatibility and no longer affect correctness.
 
-1. subdivide each candidate edge adaptively;
-2. for each sample point, cast/view-test against faces along camera direction;
-3. determine whether another surface lies between camera and sample;
-4. split edges where visibility changes;
-5. mark resulting subsegments visible/hidden.
-
-Potential optimization:
-
-- rasterized depth buffer for initial classification;
-- exact geometric/ray tests around transitions.
-
-Implement correctness-first before optimization.
+Crease suppression order: the topology layer never deletes shallow edges
+(it only suppresses coplanar triangulation diagonals); the display layer
+first exempts true view silhouettes (adjacent face normals facing opposite
+sides of the view direction), then suppresses creases below
+`displayCreaseAngleDegrees` (default 32°). Curved surfaces are polygonized
+with at least 32 segments, bounding chord deviation by
+`r(1-cos(pi/32)) ≈ 0.48%r ≤ 0.5%r`; cylinder side silhouettes are retained.
 
 ## 17.5 Segment merge
 
-After projection:
+Implemented batch 3 (2026-12-30): canonical segment arrangement.
 
-- snap close endpoints;
-- merge overlapping collinear segments;
-- split at intersections;
-- resolve duplicates;
-- visible line wins over hidden duplicate where convention requires;
-- keep feature metadata lists.
+- split every segment at crossings, T junctions and collinear-overlap
+  endpoints, sharing snapped intersection points;
+- merge overlapping collinear coverage; pure degree-2 collinear split
+  points disappear, event points (crossings/branches) stay split;
+- solid-wins interval subtraction: hidden coverage under visible segments
+  (including piecewise coverage by several visible segments) is removed;
+- the same drawing under any segmentation yields the same visible/hidden
+  sets; canonicalization is idempotent and emits no micro-segments below
+  the scale-relative length floor;
+- view fingerprints are normalized by bounds centre/extent, so they are
+  translation- and scale-invariant; segment coordinates stay in model
+  units.
 
 ## 17.6 Canonical view representation
 

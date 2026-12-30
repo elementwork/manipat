@@ -57,13 +57,18 @@ const profilePrismY = (
   return kernel.translate(oriented, translation);
 };
 
+/**
+ * Curved surfaces use 32 circular segments (batch 3): the chord (sagitta)
+ * deviation from the true circle is r(1 - cos(pi/32)) ≈ 0.48% of r, within
+ * the 0.5% of r bound, so silhouettes and bore outlines stay true to scale.
+ */
 const translatedCylinder = (
   kernel: GeometryKernel,
   height: number,
   radius: number,
   translation: Vec3,
   rotation: Vec3,
-  segments = 12,
+  segments = 32,
 ): SolidHandle => {
   using cylinder = kernel.cylinder(height, radius, radius, segments, true);
   using oriented = kernel.rotate(cylinder, rotation);
@@ -275,7 +280,7 @@ const boreAndStep = (context: TemplateContext): GeneratedSolid => {
   const notchOffset: Vec3 = [-width / 2 + notch[0] / 2 - 1, 0, height / 2 - notch[2] / 2 + 1];
 
   using body = profilePrismY(kernel, profile, depth);
-  using bore = translatedCylinder(kernel, depth + 12, boreRadius, boreOffset, [90, 0, 0], 12);
+  using bore = translatedCylinder(kernel, depth + 12, boreRadius, boreOffset, [90, 0, 0], 32);
   using cutBore = kernel.difference(body, bore);
   using stepSolid = translatedCube(kernel, step, stepOffset);
   using joined = kernel.union([cutBore, stepSolid]);
