@@ -71,7 +71,13 @@ jobs:
 
       - name: Portable study exam smoke
         run: |
-          pnpm dat:view:portable ./output/ci-full-set.html \
+          pnpm dat generate set \
+            --workers 3 \
+            --offline \
+            --seed ci-full-set \
+            --solutions key \
+            --output ./output/ci-full-set-key.html
+          pnpm dat:view:portable ./output/ci-full-set-key.html \
             --output ./output/ci-full-set.interactive.html
           test -s ./output/ci-full-set.interactive.html
           grep -q 'name="manipat-viewer-mode" content="portable"' ./output/ci-full-set.interactive.html
