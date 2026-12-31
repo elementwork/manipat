@@ -61,6 +61,7 @@ Each subtype gets 15 questions, delivered as a fixed, uninterrupted block (Apert
 - Two of the three views are given; you pick the correct third from 4 options. (It is *not* always the End view that's missing — Top or Front can be the missing one too.)
 - **Solid lines = visible edges from that view; dashed/dotted lines = hidden edges** behind the surface. This solid/dashed convention is the entire mechanism of the subtype.
 - **Distractor patterns:** a dashed line flipped to solid (or vice versa) on one edge, a feature (hole/protrusion) present in the wrong view, mirrored geometry.
+- **Semantic distractor family (project implementation, re-audit leftover 2, 2026-12-30):** published teaching examples (e.g. plate + back-left through-hole + front-right underside boss) build wrong answers semantically — hole/boss exchanged left-right, boss moved above the plate, two bosses and no hole, hole redrawn as boss (solid/dashed status of the whole feature inverted). The generator implements these as feature-group mutations (feature-kind-swap / feature-swap / feature-duplicate / feature-flip-side) dominating band 5 alongside visibility flips, each admitted only when the independent solver refutes it with a named reason (feature-status check for status-only errors in curved drawings).
 - Generally rated the most conceptually difficult subtype by test-takers — "clicks" only after sustained practice per repeated SDN/community feedback.
 
 ### 3.3 Angle Discrimination ("Angle Ranking")
@@ -156,7 +157,7 @@ A subtlety worth building into a renderer deliberately: apertures show **only th
 1. Build the 3D solid using the CSG model from Section 4.1.
 2. Compute its silhouette — the 2D outer-boundary polygon only, discarding internal edges — under each of the 3 primary orthogonal projection directions (and their inverses, if the object is asymmetric enough for these to differ).
 3. The correct answer is one computed silhouette, rendered to exact scale. Per the 2026-12-30 decision (§3.1), it may be presented rotated in-plane, and its mirror/inverse is equally correct.
-4. Generate each distractor by perturbing **one parameter** of that same silhouette (a scale factor on one axis, or a resized/added/removed protrusion — **not** a reflection, which is equivalent to the correct opening under the 2026-12-30 decision) — real distractors are near-misses, not wildly different shapes, so limiting each distractor to a single perturbation keeps difficulty realistic.
+4. Generate distractors as near-misses of that same silhouette — **not** reflections, which are equivalent to the correct opening under the 2026-12-30 decision. As implemented (batches 4–5), single-parameter proportion perturbations (one dimension scaled by the band's percentage range) may fill **all 4 distractors at bands 4–5** (floor 2 of 4; re-audit §9 literal 4/4, measured 4/4 share ~23% at band 4 and ~19% at band 5 with similarity-band hit rates ~83%/~91%); band 1 keeps at most one proportion miss. Semantic errors (protrusion added/removed, feature shift, wrong projection, true non-principal silhouette) remain in the pool at every band.
 5. **Built-in validation:** because the correct silhouette is computed straight from the solid's geometry, you can programmatically confirm no distractor accidentally matches it **under rotation/mirror equivalence** (batch 2 implemented the full equivalence check, 2026-12-30). This also flags a design trap: highly symmetric base primitives (a perfect cube, a perfect sphere) produce identical silhouettes from multiple directions, which collapses your answer-choice diversity — deliberately asymmetric base objects make better generator seeds.
 
 ---
@@ -185,10 +186,10 @@ What *is* still geometrically airtight — confirmed in more precise form direct
 
 1. Build the 3D solid (Section 4.1's CSG model).
 2. For each of the 3 canonical directions, orthogonally project every edge of the solid onto that view plane.
-3. For each projected edge, determine visibility with a small ray test: sample point(s) along the edge, cast back along the view direction, and check whether any other face of the solid intersects that ray closer to the viewer. Occluded → dashed; unoccluded → solid. This is a bounded, per-(edge, direction) visibility test — not a full renderer.
+3. For each projected edge, determine visibility exactly (implemented batch 3, 2026-12-30): compute the exact visible intervals of the logical edge via affine half-plane/depth interval intersection against each occluding triangle — no subdivision sampling or sample-point ray tests. Fully occluded intervals → dashed; visible intervals → solid. This is a bounded, per-(edge, direction) visibility computation — not a full renderer.
 4. Apply the solid-wins-over-dashed priority rule wherever a hidden and visible edge coincide, and deduplicate overlapping projected edges.
 5. Two of the three computed views become the prompt; the third is the correct answer.
-6. Distractors: flip one line's solid/dashed state (the "single wrong line eliminates a choice" pattern called out repeatedly), mirror the view left-right, or nudge one feature's position.
+6. Distractors: flip one line's solid/dashed state (the "single wrong line eliminates a choice" pattern called out repeatedly), mirror the view left-right, nudge one feature's position, or — as implemented in re-audit leftover 2 (2026-12-30) — semantic feature errors: hole↔boss kind swap, feature position swap, feature duplicate (two bosses/no hole), and boss flip-side. Band-5 composition is balanced so no distractor family dominates.
 7. Run the Section 6.3 line-count invariant against every generated item before accepting it.
 
 ---
@@ -272,8 +273,9 @@ Multiple sources flag that **"floating" cubes — a cube attached to the structu
 
 ### 9.3 The rules, precisely
 
-- The bottom face of any cube — whether it rests on the ground or on another cube — is **never** painted, unconditionally.
-- Any of the remaining 5 faces touching an adjacent cube is not painted; every other face is.
+- Only the **ground-resting bottom** is unpainted. ADA's PAT instructions: the cemented figure is "painted on all sides EXCEPT for the bottom on which it is resting". A floating cube's exposed underside is an exposed side and **is painted** (DAT Bootcamp, "Unsupported or Floating Cubes": "count the underside of the unsupported cube"; eruditionprep: "all exposed sides are painted", only "the bottom of the structure" is not). Settled by owner decision 2026-12-30 after checking those sources; this supersedes this reference's earlier blanket "no bottom face is ever painted" reading, under which floating-cube answers were one category too low.
+- Edge-only or corner-only contact is **not** a connection: cubes are cemented face-to-face, so a cube touching the structure only along an edge or at a corner is illegal (same 2026-12-30 decision; the validator rejects both).
+- Any face touching an adjacent cube is not painted; every other exposed face is.
 - Maximum exposed faces = 5 (a cube always touches at least the ground or one neighbor, by definition of belonging to a glued structure); **0 is never the correct answer to a question**, even though a fully-enclosed cube could theoretically exist with 0 exposed faces.
 - A hidden cube may only exist where it's **structurally necessary** — specifically, where a visible cube would otherwise be attached to the rest of the grounded structure by only an edge or a corner rather than a full face. No gratuitous hidden cubes.
 
@@ -283,7 +285,7 @@ Multiple sources flag that **"floating" cubes — a cube attached to the structu
 
 1. Represent the figure as occupied unit-cube positions on an integer 3D grid `(x, y, z)`, with `z = 0` as the ground layer.
 2. Place your intended *visible* cubes first, then run a **face-adjacency connectivity check** (a graph/flood-fill using only shared-face neighbors, not edge or corner touches) from the ground up. Anywhere a visible cube fails that check, add the minimal hidden cube(s) needed to restore full face-connectivity — this is exactly how "necessary hidden cubes" get placed algorithmically, not by hand.
-3. For every occupied cell, compute `exposed_faces = count of the 5 non-bottom directions (up, north, south, east, west) with no occupied neighbor`. The bottom direction is excluded from this count unconditionally.
+3. For every occupied cell, compute `exposed_faces = count of the 6 directions with no occupied neighbor, minus 1 if z = 0` (the ground-resting bottom is the only unpainted exposed face; a floating underside counts).
 4. Generate 2–4 questions per figure, each asking "how many cubes have exactly *N* exposed faces" for a chosen `N ∈ {1,2,3,4,5}` — directly countable from step 3, exact and auto-gradable.
 5. **Auto-validation:** the counts for N=1 through 5 (plus any structurally-present-but-never-asked-about 0-count cubes) must sum to the total cube count. This is the same tally-table check every prep site teaches humans, repurposed as your generator's built-in correctness test.
 
@@ -385,7 +387,7 @@ This section translates the research above into concrete generation targets. (Se
 
 **Cross-cutting technical notes:**
 - **Answer-choice count is not uniform** — build this into your schema per subtype rather than assuming 4 or 5 everywhere: Apertures = 5, View Recognition = 4, Angle Discrimination = 4, Paper Folding = 5, Cube Counting = 5, Spatial Relations = 4.
-- **Cube Counting needs a one-to-many figure→questions data model** (~3 questions per generated structure), unlike the other five subtypes' one-figure-per-question pattern.
+- **Cube Counting needs a one-to-many figure→questions data model** (up to 4 questions per generated structure, downgrading to 3 with a recorded reason when the tally offers fewer non-zero categories), unlike the other five subtypes' one-figure-per-question pattern.
 - Solid-vs-dashed line convention (visible vs. hidden edge) is load-bearing for View Recognition specifically — worth a shared, consistent SVG stroke-style utility (e.g., `stroke-dasharray`) used identically everywhere it appears, since the whole subtype is a legibility test of that one convention.
 - The official rules document (ADA's published PAT instructions) is exactly the kind of publicly-released explanatory material every prep company already paraphrases into their own practice items — building a generator from those documented *mechanics* (not from reproduced actual exam items, which ADA's Candidate Guide explicitly protects as confidential IP) is the same approach the entire existing prep industry takes.
 
@@ -397,7 +399,7 @@ This section translates the research above into concrete generation targets. (Se
 | View Recognition | Build a 3D solid; compute all 3 orthographic projections with a hidden-line-removal (visibility) pass to correctly place solid vs. dashed edges | Number of features/holes, how visually similar the 4 options are, subtlety of the solid/dashed swap in distractors |
 | Angle Discrimination | Pick 4 target angles with a controlled minimum pairwise gap; randomize ray length and screen rotation independently of true angle | Minimum degree-gap between adjacent angles (the entire industry already tunes exactly this variable) |
 | Paper Folding | Model as fold operations on an N×N grid tracking the layer-stack per cell; simulate a punch; algorithmically compute the mirrored unfold positions | Number of folds (1–4), whether folds are axis-aligned only or include diagonals, number of simultaneous punches |
-| Cube Counting | Generate a gravity-valid voxel structure (every cube resting on ground or supported); compute exposed-face count per cube (6 minus bottom-if-grounded minus adjacency) | Total cube count, structure irregularity, number of "necessary hidden" support cubes |
+| Cube Counting | Generate a gravity-valid voxel structure (every cube resting on ground or supported); compute exposed-face count per cube (6 minus occupied neighbours minus 1 if grounded, §9.3) | Total cube count, structure irregularity, number of "necessary hidden" support cubes |
 | Spatial Relations | Start from a 3D solid + face-shading; algorithmically unfold it into a 2D net; distractors = correct net folded with shading misassigned, a subtly wrong solid, or a mirrored (chirality-flipped) fold | Solid complexity (face count/shape variety), whether distractors use shading-swap vs. shape-swap vs. mirror-flip |
 
 **A useful synergy:** for four of the six subtypes (Angle Discrimination, Paper Folding, Cube Counting, Apertures-via-silhouette, and View Recognition-via-visibility-pass), correctness is **exactly computable from the same geometry your generator already builds** — meaning the identical computation that derives the right answer can drive both automated answer-validation (no manual QA bottleneck) and the auto-generated step-by-step explanation text, since the explanation is just a narration of the computation. Spatial Relations is the one subtype where net-folding/chirality logic is meaningfully harder to get fully algorithmic — likely the highest-effort subtype in the whole set.

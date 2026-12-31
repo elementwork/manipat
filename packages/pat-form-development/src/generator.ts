@@ -1,11 +1,15 @@
 import {
   canonicalStringify,
+  ENGINE_VERSION,
+  QUESTION_SCHEMA_VERSION,
   createRandomSource,
   fingerprint64,
   type JsonValue,
   type RandomSource,
   type Vec2,
   type Vec3,
+  deriveDifficultyScore,
+  difficultyRamp,
 } from "@manipat/core";
 import { buildFaceAdjacency } from "./adjacency.js";
 import {
@@ -1063,7 +1067,8 @@ export const generateFormDevelopmentQuestion = (
     };
     const base: FormDevelopmentQuestion = {
       id: `form-development-${fingerprint64(`${seed}:${difficulty}:${questionFingerprint}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
-      engineVersion: "0.1.0",
+      engineVersion: ENGINE_VERSION,
+    schemaVersion: QUESTION_SCHEMA_VERSION,
       type: "form-development",
       seed,
       templateId: `${polyhedron.id}-pattern-v4`,
@@ -1083,11 +1088,14 @@ export const generateFormDevelopmentQuestion = (
         chirality: "original",
       },
       difficulty: {
-        raw: difficulty * 10 + polyhedron.faces.length * 2 + patternedFaceIds.length,
-        normalized: Math.min(
-          1,
-          (difficulty * 10 + polyhedron.faces.length * 2 + patternedFaceIds.length) / 80,
-        ),
+        // Score derived from measured components; smaller deformation
+        // band = harder. Not the band label (re-audit P2-15).
+        ...deriveDifficultyScore([
+          { value: difficultyRamp(polyhedron.faces.length, 4, 12) },
+          { value: difficultyRamp(patternedFaceIds.length, 0, 5), weight: 2 },
+          { value: 1 - difficultyRamp(spec.deformationBandPct[1], 5, 30) },
+          { value: difficultyRamp(FORM_FAMILY_COMPLEXITY[family], 1, 5) },
+        ]),
         band: difficulty,
         components: {
           faceCount: polyhedron.faces.length,

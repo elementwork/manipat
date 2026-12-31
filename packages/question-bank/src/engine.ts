@@ -1,4 +1,4 @@
-import type { PatQuestionType } from "@manipat/core";
+import { ENGINE_VERSION, QUESTION_SCHEMA_VERSION, type PatQuestionType } from "@manipat/core";
 import { generateAngleQuestion, validateAngleQuestion } from "@manipat/pat-angle";
 import {
   ApertureGenerator,
@@ -51,7 +51,7 @@ export class PatEngine {
   public constructor(
     aperture?: ApertureGenerator,
     tfe?: TfeGenerator,
-    engineVersion = "0.1.0",
+    engineVersion = ENGINE_VERSION,
   ) {
     this.#aperture = aperture;
     this.#tfe = tfe;
@@ -75,8 +75,13 @@ export class PatEngine {
     const difficulty = request.difficulty ?? 3;
     const question = await this.#generate(request.type, request.seed, difficulty);
     return question.engineVersion === this.engineVersion
+      && question.schemaVersion === QUESTION_SCHEMA_VERSION
       ? question
-      : { ...question, engineVersion: this.engineVersion };
+      : {
+        ...question,
+        engineVersion: this.engineVersion,
+        schemaVersion: QUESTION_SCHEMA_VERSION,
+      };
   }
 
   async #generate(
@@ -111,12 +116,27 @@ export class PatEngine {
   ): Promise<readonly AnyPatQuestion[]> {
     const difficulty = request.difficulty ?? 3;
     if (request.type === "cube-counting") {
-      return generateCubeCountingSet(request.seed, difficulty, Math.min(3, maximumCount)).map((question) =>
-        question.engineVersion === this.engineVersion ? question : { ...question, engineVersion: this.engineVersion });
+      return generateCubeCountingSet(request.seed, difficulty, Math.min(4, maximumCount)).map((question) =>
+        question.engineVersion === this.engineVersion
+          && question.schemaVersion === QUESTION_SCHEMA_VERSION
+          ? question
+          : {
+            ...question,
+            engineVersion: this.engineVersion,
+            schemaVersion: QUESTION_SCHEMA_VERSION,
+          });
     }
     return [await this.generate(request)];
   }
 
+  /**
+   * Synchronous validation. For Aperture this is structurally complete
+   * but solver-incomplete: the independent solver needs the geometry
+   * kernel, so a zero-solution Aperture question cannot be detected
+   * here. Such results return `status: "incomplete"` with
+   * `passed: false` — never a silent pass. Use {@link validateAsync}
+   * for the complete verdict (CLI validate and batch generation do).
+   */
   public validate(question: AnyPatQuestion): UnifiedValidationResult {
     const validation = (() => {
       switch (question.type) {
@@ -129,10 +149,25 @@ export class PatEngine {
         default: return question satisfies never;
       }
     })();
+    const failures = validation.checks.filter(({ passed }) => !passed).map(({ id }) => id);
+    if (question.type === "aperture" && validation.passed) {
+      return {
+        passed: false,
+        status: "incomplete",
+        type: question.type,
+        failures,
+        warnings: [
+          "Aperture solver check not run: synchronous validate cannot "
+          + "detect a zero-solution question; use validateAsync",
+        ],
+      };
+    }
     return {
       passed: validation.passed,
+      status: validation.passed ? "passed" : "failed",
       type: question.type,
-      failures: validation.checks.filter(({ passed }) => !passed).map(({ id }) => id),
+      failures,
+      warnings: [],
     };
   }
 
@@ -154,8 +189,10 @@ export class PatEngine {
     const validation = validateApertureQuestion(question, solution);
     return {
       passed: validation.passed,
+      status: validation.passed ? "passed" : "failed",
       type: question.type,
       failures: validation.checks.filter(({ passed }) => !passed).map(({ id }) => id),
+      warnings: [],
     };
   }
 
@@ -206,5 +243,5 @@ export const createPatEngine = async (
 ): Promise<PatEngine> => new PatEngine(
   undefined,
   undefined,
-  options.engineVersion ?? "0.1.0",
+  options.engineVersion ?? ENGINE_VERSION,
 );

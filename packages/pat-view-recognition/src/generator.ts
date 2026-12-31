@@ -1,8 +1,12 @@
 import {
   canonicalStringify,
+  ENGINE_VERSION,
+  QUESTION_SCHEMA_VERSION,
   createRandomSource,
   fingerprint64,
   type JsonValue,
+  deriveDifficultyScore,
+  difficultyRamp,
 } from "@manipat/core";
 import {
   FRONT_FRAME,
@@ -286,75 +290,131 @@ export class TfeGenerator {
     difficulty: 1 | 2 | 3 | 4 | 5,
     onTemplatePicked: (templateId: string) => void,
   ): TfeQuestion {
-    const random = createRandomSource(seed);
     const spec = TFE_DIFFICULTY_SPECS[difficulty];
-    const objectTemplate = random.fork("template").pick(tfeTemplatePoolFor(difficulty));
-    onTemplatePicked(objectTemplate.id);
-    const generated = objectTemplate.instantiate({
-      kernel: this.#kernel,
-      seed,
-      random: random.fork("parameters"),
-    });
-    using source = generated.solid;
-    const quality = validateGeometryQuality(this.#kernel, source);
-    if (!quality.passed) throw new Error(`Rejected TFE geometry: ${quality.errors.join(", ")}`);
-    const normalizedResult = normalizeSolid(this.#kernel, source);
-    using normalized = normalizedResult.solid;
-    const mesh = this.#kernel.getMesh(normalized);
-    const views = Object.fromEntries(VIEW_NAMES.map((name) => [
-      name,
-      createOrthographicView(mesh, VIEW_FRAMES[name], {
-        subdivisions: TFE_SUBDIVISIONS,
-        visibilityRule: "midpoint",
-      }),
-    ])) as Record<TfeViewName, OrthographicView>;
-    // Missing-view selection (batch 5): score each view against the
-    // band's logical-line and hidden-ratio targets, with a strong
-    // hidden-line bonus at band 1 (a band-1 question must still test
-    // dashed lines) and enough jitter to keep the missing direction
-    // balanced across front/top/end. Whether the chosen view actually
-    // lands in both target ranges is recorded in difficultyComponents
-    // (`missingViewTargetMet`) — never a silent fallback to an
-    // off-target view. Atomic segment count is not used: it is not
-    // comparable across drawings (difficulty.ts).
-    const viewMetrics = Object.fromEntries(VIEW_NAMES.map((name) => [
-      name,
-      tfeViewLineMetrics(views[name]),
-    ])) as Record<TfeViewName, ReturnType<typeof tfeViewLineMetrics>>;
-    const missingRandom = random.fork("missing-view");
-    const rangeDistance = (value: number, range: readonly [number, number]): number =>
-      value < range[0] ? range[0] - value : value > range[1] ? value - range[1] : 0;
-    const hiddenBonus = difficulty === 1 ? 2.6 : difficulty === 2 ? 1.4 : 0.8;
-    // Direction prior offsetting measured view-statistic bias (the end
-    // view carries hidden lines far more often at band 1, the top view
-    // scores lowest at band 4), so the missing direction stays roughly
-    // balanced across front/top/end instead of collapsing to one view.
-    const directionBias: Record<TfeViewName, number> = {
-      1: { front: 0.2, top: 0.9, end: -0.3 },
-      2: { front: 0, top: 0.1, end: 0 },
-      3: { front: 0, top: 0.1, end: 0 },
-      4: { front: 0, top: 0.5, end: 0 },
-      5: { front: 0, top: 0.5, end: 0 },
-    }[difficulty];
-    const scoredViews = VIEW_NAMES.map((name) => {
-      const metrics = viewMetrics[name];
-      const aboveRange = Math.max(0, metrics.logicalTotal - spec.logicalLineRange[1]);
-      const score = -rangeDistance(metrics.logicalTotal, spec.logicalLineRange) * 0.7
-        - aboveRange * 1.3
-        - rangeDistance(metrics.hiddenLineRatio, spec.hiddenLineRatioRange) * 4
-        + (metrics.atomicHidden >= 1 ? hiddenBonus : 0)
-        + directionBias[name]
-        + missingRandom.float(0, 3.2);
-      return { name, score };
-    }).sort((a, b) => b.score - a.score);
-    const missingView = scoredViews[0]!.name;
-    const correct = views[missingView];
-    const correctMetrics = viewMetrics[missingView];
-    const missingViewTargetMet =
-      rangeDistance(correctMetrics.logicalTotal, spec.logicalLineRange) === 0
-      && rangeDistance(correctMetrics.hiddenLineRatio, spec.hiddenLineRatioRange) === 0
-      && correctMetrics.atomicHidden >= 1;
-    const givenNames = VIEW_NAMES.filter((name) => name !== missingView);
+    // One object draw: template + parameters + views + missing-view
+    // selection. Band 1 redraws (deterministically, from derived seeds)
+    // when neither given view would show a dashed line, instead of
+    // rejecting the seed: a hard rejection would fail ~17% of band-1
+    // seeds whose objects have no hidden line in any view, while a
+    // bounded redraw keeps the external rejection rate unchanged and
+    // brings given-view dashed presence to near 100% (re-audit P2-11).
+    // The final draw is accepted even if still dashed-free, and the
+    // retry count is recorded in difficultyComponents.
+    const drawObject = (attemptSeed: string) => {
+      const random = createRandomSource(attemptSeed);
+      const objectTemplate = random.fork("template").pick(tfeTemplatePoolFor(difficulty));
+      onTemplatePicked(objectTemplate.id);
+      const generated = objectTemplate.instantiate({
+        kernel: this.#kernel,
+        seed: attemptSeed,
+        random: random.fork("parameters"),
+      });
+      using source = generated.solid;
+      const quality = validateGeometryQuality(this.#kernel, source);
+      if (!quality.passed) throw new Error(`Rejected TFE geometry: ${quality.errors.join(", ")}`);
+      const normalizedResult = normalizeSolid(this.#kernel, source);
+      using normalized = normalizedResult.solid;
+      const mesh = this.#kernel.getMesh(normalized);
+      const views = Object.fromEntries(VIEW_NAMES.map((name) => [
+        name,
+        createOrthographicView(mesh, VIEW_FRAMES[name], {
+          subdivisions: TFE_SUBDIVISIONS,
+          visibilityRule: "midpoint",
+        }),
+      ])) as Record<TfeViewName, OrthographicView>;
+      // Missing-view selection (batch 5): score each view against the
+      // band's logical-line and hidden-ratio targets, with a strong
+      // hidden-line bonus at band 1 (a band-1 question must still test
+      // dashed lines) and enough jitter to keep the missing direction
+      // balanced across front/top/end. Whether the chosen view actually
+      // lands in both target ranges is recorded in difficultyComponents
+      // (`missingViewTargetMet`) — never a silent fallback to an
+      // off-target view. Atomic segment count is not used: it is not
+      // comparable across drawings (difficulty.ts).
+      const viewMetrics = Object.fromEntries(VIEW_NAMES.map((name) => [
+        name,
+        tfeViewLineMetrics(views[name]),
+      ])) as Record<TfeViewName, ReturnType<typeof tfeViewLineMetrics>>;
+      const missingRandom = random.fork("missing-view");
+      const rangeDistance = (value: number, range: readonly [number, number]): number =>
+        value < range[0] ? range[0] - value : value > range[1] ? value - range[1] : 0;
+      const hiddenBonus = difficulty === 1 ? 2.6 : difficulty === 2 ? 1.4 : 0.8;
+      // Given-view hidden lines (re-audit P2-11): at band 1 the two given
+      // views were both solid-only in ~30% of questions, so the dashed-line
+      // convention was never demonstrated before the choices. Prefer a
+      // missing view that leaves at least one dashed line among the given
+      // views, on top of preferring a missing view that itself has one.
+      const givenHiddenBonus = difficulty === 1 ? 4.5 : difficulty === 2 ? 2 : 1;
+      // Direction prior offsetting measured view-statistic bias (the end
+      // view carries hidden lines far more often at band 1, the top view
+      // scores lowest at band 4), so the missing direction stays roughly
+      // balanced across front/top/end instead of collapsing to one view.
+      const directionBias: Record<TfeViewName, number> = {
+        1: { front: -0.2, top: 1.0, end: 0 },
+        2: { front: 0, top: 0.1, end: 0 },
+        3: { front: 0, top: 0.1, end: 0 },
+        4: { front: 0, top: 0.5, end: 0 },
+        5: { front: 0, top: 0.5, end: 0 },
+      }[difficulty];
+      const scoredViews = VIEW_NAMES.map((name) => {
+        const metrics = viewMetrics[name];
+        const aboveRange = Math.max(0, metrics.logicalTotal - spec.logicalLineRange[1]);
+        const givenHidden = VIEW_NAMES
+          .filter((other) => other !== name)
+          .reduce((sum, other) => sum + viewMetrics[other].atomicHidden, 0);
+        const score = -rangeDistance(metrics.logicalTotal, spec.logicalLineRange) * 0.7
+          - aboveRange * 1.3
+          - rangeDistance(metrics.hiddenLineRatio, spec.hiddenLineRatioRange) * 4
+          + (metrics.atomicHidden >= 1 ? hiddenBonus : 0)
+          + (givenHidden >= 1 ? givenHiddenBonus : 0)
+          + directionBias[name]
+          + missingRandom.float(0, difficulty === 1 ? 1.6 : 3.2);
+        return { name, score, givenHidden };
+      }).sort((a, b) => b.score - a.score);
+      const missingView = scoredViews[0]!.name;
+      const correct = views[missingView];
+      const correctMetrics = viewMetrics[missingView];
+      const missingViewTargetMet =
+        rangeDistance(correctMetrics.logicalTotal, spec.logicalLineRange) === 0
+        && rangeDistance(correctMetrics.hiddenLineRatio, spec.hiddenLineRatioRange) === 0
+        && correctMetrics.atomicHidden >= 1;
+      const givenNames = VIEW_NAMES.filter((name) => name !== missingView);
+      const givenHiddenLineCount = scoredViews[0]!.givenHidden;
+      return {
+        random,
+        objectTemplate,
+        generated,
+        normalizedResult,
+        views,
+        viewMetrics,
+        missingView,
+        correct,
+        correctMetrics,
+        missingViewTargetMet,
+        givenNames,
+        givenHiddenLineCount,
+      };
+    };
+    const maxDraws = difficulty === 1 ? 8 : 1;
+    let drawn = drawObject(seed);
+    let givenHiddenRetryCount = 0;
+    while (drawn.givenHiddenLineCount === 0 && givenHiddenRetryCount + 1 < maxDraws) {
+      givenHiddenRetryCount += 1;
+      drawn = drawObject(`${seed}#given-hidden-retry-${givenHiddenRetryCount}`);
+    }
+    const {
+      random,
+      objectTemplate,
+      generated,
+      normalizedResult,
+      views,
+      missingView,
+      correct,
+      correctMetrics,
+      missingViewTargetMet,
+      givenNames,
+      givenHiddenLineCount,
+    } = drawn;
     // Distractor admission (batch 2): only candidates the independent
     // solver proves inconsistent with these given views are emitted.
     const { distractors, admission: distractorAdmission } =
@@ -437,6 +497,8 @@ export class TfeGenerator {
       lineCountDiffs: rawChoices.map(({ lineCountDiff }) => lineCountDiff),
       missingView,
       missingViewTargetMet,
+      givenHiddenLineCount,
+      givenHiddenRetryCount,
       dimensionDistractorCount: rawChoices.filter(
         ({ mutation }) => mutation === "dimension-change",
       ).length,
@@ -461,15 +523,19 @@ export class TfeGenerator {
     // Difficulty from comparable components (batch 5): feature count,
     // logical lines, hidden share, cylinder vocabulary and mutation
     // subtlety — not atomic segment counts.
-    const difficultyRaw = difficulty * 8
-      + featureCount * 2
-      + correctMetrics.logicalTotal * 0.9
-      + correctMetrics.hiddenLineRatio * 12
-      + (cylinder ? 3 : 0)
-      + Math.max(0, 20 - medianPerturbationPct) * 0.4;
+    // Score derived from measured components; smaller perturbation =
+    // harder. Not the band label (re-audit P2-15).
+    const difficultyScore = deriveDifficultyScore([
+      { value: difficultyRamp(featureCount, 1, 6) },
+      { value: difficultyRamp(correctMetrics.logicalTotal, 6, 40), weight: 2 },
+      { value: correctMetrics.hiddenLineRatio },
+      { value: cylinder ? 1 : 0 },
+      { value: 1 - difficultyRamp(medianPerturbationPct, 0, 20) },
+    ]);
     const base: TfeQuestion = {
       id: `tfe-${fingerprint64(`${seed}:${difficulty}:${recipeFingerprint}:${missingView}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
-      engineVersion: "0.1.0",
+      engineVersion: ENGINE_VERSION,
+    schemaVersion: QUESTION_SCHEMA_VERSION,
       type: "view-recognition",
       seed,
       templateId: objectTemplate.id,
@@ -495,8 +561,7 @@ export class TfeGenerator {
           choice.mutation === undefined ? [] : [[String(index), choice.mutation]])),
       },
       difficulty: {
-        raw: difficultyRaw,
-        normalized: Math.min(1, difficultyRaw / 85),
+        ...difficultyScore,
         band: difficulty,
         components: {
           visibleLines: correct.visible.length,
@@ -537,7 +602,7 @@ export class TfeGenerator {
         targetInformation: information(correct),
         totalProjectionInformation: totalInformation,
         projectionSubdivisions: TFE_SUBDIVISIONS,
-        distractorModel: "missing-view-semantic-v5-difficulty-bands",
+        distractorModel: "missing-view-semantic-v6-feature-mutations",
         // Batch-5 difficulty contract record (see difficulty.ts).
         difficultyComponents,
         // Shared display-scale contract: identical viewBox on given views

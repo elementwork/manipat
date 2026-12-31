@@ -1,5 +1,6 @@
 import {
   canonicalStringify,
+  questionVersionCheck,
   type JsonValue,
   type ValidationCheck,
   type Vec2,
@@ -205,7 +206,7 @@ export const validateFormDevelopmentQuestion = (
   // measured percentage must sit inside the band, the distractor kinds
   // must form one of the band's ladder plans, and patterned-face count /
   // solid family must be allowed at the band. Legacy questions without
-  // difficultyComponents skip this check.
+  // difficultyComponents are rejected by the engine-version check.
   const difficultyComponentsConsistent = ((): boolean => {
     if (difficultyComponents === undefined) return true;
     const band = question.difficulty.band;
@@ -246,6 +247,7 @@ export const validateFormDevelopmentQuestion = (
         === (correctChoice?.viewQuarterTurns ?? 0);
   })();
   const checks = [
+    questionVersionCheck(question),
     check("valid-net", net.valid),
     check("difficulty-components", difficultyComponentsConsistent),
     check("four-choices", question.choices.length === 4),

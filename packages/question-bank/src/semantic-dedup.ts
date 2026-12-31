@@ -1036,6 +1036,16 @@ export interface DuplicateDetectorOptions {
   readonly rejectNearDuplicates?: boolean;
   /** Per-type threshold overrides, in the units of NEAR_DUPLICATE_THRESHOLDS. */
   readonly thresholds?: Partial<Record<keyof NearDuplicateThresholds, number>>;
+  /**
+   * Multiplier (0..1) applied to every per-type near-duplicate threshold
+   * that has no explicit override. Default 1 (the calibrated thresholds).
+   * Lower values relax near-duplicate rejection — fewer pairs count as
+   * near — which is the escape hatch for large low-difficulty batches
+   * whose unique-question space saturates (Paper/Cube d1). 0 disables
+   * near status entirely (exact-only detection). Values outside 0..1 are
+   * rejected by batch config validation; the detector clamps defensively.
+   */
+  readonly thresholdScale?: number;
 }
 
 const THRESHOLD_KEY_BY_TYPE: Record<AnyPatQuestion["type"], keyof NearDuplicateThresholds> = {
@@ -1066,6 +1076,7 @@ export class QuestionDuplicateDetector {
   readonly #buckets = new Map<string, IndexedEntry[]>();
   readonly #rejectNear: boolean;
   readonly #thresholdOverrides: Partial<Record<keyof NearDuplicateThresholds, number>>;
+  readonly #thresholdScale: number;
   #size = 0;
   #accepted = 0;
   #exactRejected = 0;
@@ -1077,6 +1088,8 @@ export class QuestionDuplicateDetector {
   ) {
     this.#rejectNear = options.rejectNearDuplicates ?? true;
     this.#thresholdOverrides = options.thresholds ?? {};
+    const scale = options.thresholdScale ?? 1;
+    this.#thresholdScale = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : 1;
     existing.forEach((question) => this.#index(question));
   }
 
@@ -1099,7 +1112,8 @@ export class QuestionDuplicateDetector {
   }
 
   #thresholdFor(profile: SemanticProfile): number {
-    return this.#thresholdOverrides[THRESHOLD_KEY_BY_TYPE[profile.type]] ?? profile.threshold;
+    return this.#thresholdOverrides[THRESHOLD_KEY_BY_TYPE[profile.type]]
+      ?? profile.threshold * this.#thresholdScale;
   }
 
   /** Non-mutating duplicate check. */
@@ -1141,7 +1155,10 @@ export class QuestionDuplicateDetector {
         bestEntry = entry;
       }
     }
-    const status: DuplicateStatus = bestDistance <= this.#thresholdFor(profile)
+    const threshold = this.#thresholdFor(profile);
+    // A zero threshold disables near status outright (even a distance-0
+    // mirror image is "new"), so --near-threshold 0 is exact-only.
+    const status: DuplicateStatus = threshold > 0 && bestDistance <= threshold
       ? "near"
       : "new";
     return {

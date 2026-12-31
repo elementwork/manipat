@@ -34,17 +34,23 @@ export interface InteractiveRuntimeViewer extends Disposable {
   dispose(): void;
 }
 
-const directionForPreset = (preset: RuntimeViewPreset): Vector3 => {
+/**
+ * Camera direction (object centre toward camera) for a view preset.
+ * "front" is the canonical FRONT frame: camera on the -Y side looking
+ * along +Y, matching the printed front view (it previously sat at +Y,
+ * mirroring the figure).
+ */
+export const directionForPreset = (preset: RuntimeViewPreset): Vector3 => {
   switch (preset) {
     case "isometric": return new Vector3(-1, -1, 1).normalize();
-    case "front": return new Vector3(0, 1, 0);
+    case "front": return new Vector3(0, -1, 0);
     case "top": return new Vector3(0, 0, 1);
     case "right-end": return new Vector3(1, 0, 0);
     default: return preset satisfies never;
   }
 };
 
-const upForPreset = (preset: RuntimeViewPreset): Vector3 =>
+export const upForPreset = (preset: RuntimeViewPreset): Vector3 =>
   preset === "top" ? new Vector3(0, 1, 0) : new Vector3(0, 0, 1);
 
 class BrowserInteractiveRuntimeViewer implements InteractiveRuntimeViewer {

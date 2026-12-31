@@ -69,13 +69,17 @@ export class VoxelStructure {
    * Counts painted faces under the DAT convention (Research Reference
    * §3.5 and §9.3/§9.4):
    *
-   * - The bottom face of *any* cube is never painted, unconditionally —
-   *   whether it rests on the ground (z = 0), on another cube, or is the
-   *   exposed underside of a floating cube with nothing beneath it. The
-   *   downward direction is therefore excluded from the count entirely,
-   *   so the maximum painted-face count is 5.
-   * - Each of the remaining five faces (top and four sides) is painted
-   *   unless a face-adjacent cube touches it.
+   * - Only the ground-resting bottom is unpainted: ADA's instructions
+   *   paint the cemented figure on all sides "EXCEPT for the bottom on
+   *   which it is resting". A floating cube's exposed underside is an
+   *   exposed side and IS painted (DAT Bootcamp: "count the underside
+   *   of the unsupported cube"; eruditionprep: "all exposed sides are
+   *   painted", only the bottom of the structure is not). Owner
+   *   decision 2026-12-30, superseding the earlier blanket
+   *   never-paint-any-bottom reading.
+   * - Every other face is painted unless a face-adjacent cube touches
+   *   it. A valid cube always touches the ground or at least one
+   *   neighbour face, so the maximum painted-face count stays 5.
    * - Edge-only or corner-only contact with a diagonal neighbour hides
    *   no face and does not reduce the count: only a shared full face
    *   makes a face unexposed. (A cube connected to the rest of the
@@ -88,7 +92,7 @@ export class VoxelStructure {
     if (!this.has(x, y, z)) throw new RangeError("Cannot inspect a missing cube");
     let exposed = 0;
     for (const [dx, dy, dz] of DIRECTIONS) {
-      if (dz === -1) continue;
+      if (dz === -1 && z === 0) continue;
       if (!this.has(x + dx, y + dy, z + dz)) exposed += 1;
     }
     return exposed;

@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-This project is a pnpm TypeScript monorepo for generating deterministic DAT Perceptual Ability Test content. Shared foundations belong in `packages/core`, `packages/geometry`, `packages/svg`, and `packages/renderer-three`. Keep question-family logic isolated in `packages/pat-*`; place storage and command-line functionality in `packages/question-bank` and `packages/cli`. Interactive tools live in `apps/`, while reusable geometry, question, and golden-SVG data belongs in `fixtures/`. Treat `docs/dev/implementation_spec.md` as the engineering authority and `docs/dev/pat_research_reference.md` as the domain reference.
+This project is a pnpm TypeScript monorepo for generating deterministic DAT Perceptual Ability Test content. Shared foundations belong in `packages/core`, `packages/geometry`, `packages/svg`, and `packages/renderer-three`. Keep question-family logic isolated in `packages/pat-*`; place storage and command-line functionality in `packages/question-bank` and `packages/cli`. Interactive viewer code lives in `packages/renderer-three`, `packages/cli` (viewer/portable entry points), and `runtime/`; reusable geometry fixtures and the readable-golden expectations live in `fixtures/` (`fixtures/readable-golden.json`). There is no `apps/` directory and no golden-SVG store (the provenance-unknown `test/golden/*.svg` files were removed in batch 6). Treat `docs/dev/implementation_spec.md` as the engineering authority and `docs/dev/pat_research_reference.md` as the domain reference.
 
 ## Build, Test, and Development Commands
 
@@ -10,10 +10,11 @@ This project is a pnpm TypeScript monorepo for generating deterministic DAT Perc
 - `pnpm build` compiles every package.
 - `pnpm lint` runs the repository ESLint rules.
 - `pnpm test` runs the Vitest suites.
-- `pnpm dat generate --type aperture --count 100 --seed batch-001` creates a reproducible batch.
-- `pnpm dat validate ./output/questions.jsonl` validates persisted questions.
-- `pnpm dat inspect <question-id>` produces a local diagnostic artifact.
-- `pnpm dat benchmark --suite geometry` runs performance benchmarks.
+- `pnpm dat generate set --seed exam-001 --difficulty 3 --offline --solutions key --output ./output/exam-001.html` creates a reproducible, validatable exam (the default `--solutions none` is a stripped student file that cannot be validated or inspected; without `--output` it lands in `./output/exam.html`, never named after the seed).
+- `pnpm dat generate category tfe --count 10 --difficulty 4 --seed tfe-001 --offline --solutions key --output ./output/tfe-001.html` generates one category.
+- `pnpm dat validate ./output/exam-001.html` validates a canonical exam HTML / JSONL / batch directory.
+- `pnpm dat inspect ./output/exam-001.html --output ./output/inspect.html` produces a local diagnostic page.
+- `pnpm dat benchmark` runs the generation benchmark; `pnpm dat doctor` checks the environment; `pnpm dat list categories|difficulties|profiles` lists options.
 
 ## Coding Style & Naming Conventions
 
@@ -21,7 +22,7 @@ Use strict TypeScript, ESM, two-space indentation, and ESLint-clean code. Name p
 
 ## Testing Guidelines
 
-Place `*.test.ts` files in each package's `test/` directory. Cover math with unit and property tests, generators with independent solver/validator checks, SVG with normalized golden fixtures, and procedural behavior with seeded fuzz tests. A generator returning output is not sufficient: accepted questions must be deterministic, renderable, unambiguous, and have exactly one valid answer.
+Place `*.test.ts` files in each package's `test/` directory. Cover math with unit and property tests, generators with independent solver/validator checks (solvers never read `targetFingerprint`/`correctChoiceIndex`; Aperture needs `PatEngine.validateAsync` — synchronous validation cannot detect a zero-solution Aperture question), readable-golden expectations in `fixtures/readable-golden.json`, and procedural behavior with seeded fuzz tests. A generator returning output is not sufficient: accepted questions must be deterministic, renderable, unambiguous, and have exactly one valid answer.
 
 ## Commit & Pull Request Guidelines
 

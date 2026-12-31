@@ -131,7 +131,11 @@ describe("printable answer keys and explanations", () => {
       const extracted = extractExamQuestions(html);
       expect(extracted.map(serializeQuestion)).toEqual(questions.map(serializeQuestion));
       for (const question of extracted) {
-        expect(engine.validate(question), question.type).toMatchObject({ passed: true });
+        expect(engine.validate(question), question.type).toMatchObject(
+        question.type === "aperture"
+          ? { passed: false, status: "incomplete" }
+          : { passed: true, status: "passed" },
+      );
       }
     }
   }, 60_000);
@@ -171,4 +175,42 @@ describe("printable answer keys and explanations", () => {
       }
     }
   }, 60_000);
+});
+
+describe("student-facing explanations (re-audit P2-10)", () => {
+  const BARE_ID = /(layer-\d+|punch-\d+|side-\d+|end-(?:front|back)|side-(?:front|back|left|right)|quarter-[a-z-]+|center-[a-z-]+|(?:anti-)?diagonal-[a-z-]+|peel-back-[a-z-]+|\(\d+, \d+, \d+\))/u;
+
+  it("contains no bare internal ids and explains every Paper distractor", async () => {
+    const engine = await createPatEngine();
+    for (const type of PAT_CATEGORIES) {
+      for (const difficulty of [1, 3, 5] as const) {
+        const question = await engine.generate({
+          type,
+          seed: `explanation-check:${type}:${difficulty}`,
+          difficulty,
+        });
+        const html = renderQuestionExplanationHtml(question);
+        expect(html, `${type} d${difficulty}`).not.toMatch(BARE_ID);
+        if (question.type === "paper-folding") {
+          expect(html).toContain("Why the distractors fail");
+          const wrongSection = html.split("Why the distractors fail")[1] ?? "";
+          expect(wrongSection.match(/<li>/gu)?.length).toBe(question.choices.length - 1);
+          const hasHalfHole = question.prompt.punches.some((point) =>
+            question.prompt.folds.some(({ line }) =>
+              Math.abs((point[0] - line.point[0]) * line.unitDirection[1]
+                - (point[1] - line.point[1]) * line.unitDirection[0]) < 1e-9));
+          expect(html.includes("half-circle is punched")).toBe(hasHalfHole);
+        }
+        if (question.type === "view-recognition") {
+          const factsSection = html.split("View correspondences")[1]?.split("</ul>")[0] ?? "";
+          expect(factsSection.match(/<li>/gu)?.length).toBe(2);
+          expect(factsSection).toContain(question.explanation.missingView);
+        }
+        if (question.type === "cube-counting") {
+          expect(html).toContain("floating cube's exposed underside counts as painted");
+          expect(html).not.toContain("except a cube's bottom face");
+        }
+      }
+    }
+  }, 120_000);
 });

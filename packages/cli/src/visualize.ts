@@ -294,6 +294,10 @@ export const buildVisualizationPayload = async (
         cameraPresets: ["isometric", "front", "top", "right-end"],
         targetPreset: "top",
         targetRotationDegrees: question.prompt.orientationDegrees,
+        pictorialPresentation: {
+          spin: (question.metadata.pictorialSpin ?? 0) as 0 | 90 | 180 | 270,
+          inverted: question.metadata.pictorialInverted === true,
+        },
         mesh: serializeCanonicalMesh(mesh),
       };
     }

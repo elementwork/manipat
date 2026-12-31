@@ -1,6 +1,11 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { canonicalStringify, fingerprint64, type JsonValue } from "@manipat/core";
+import {
+  QUESTION_SCHEMA_VERSION,
+  canonicalStringify,
+  fingerprint64,
+  type JsonValue,
+} from "@manipat/core";
 import { extractQuestionAssets } from "./assets.js";
 import { extractExamQuestions } from "./exam-html.js";
 import { parseQuestionsJsonl, serializeQuestionsJsonl } from "./serialization.js";
@@ -84,6 +89,7 @@ export const persistBatch = async (
     difficulty: options.difficulty,
     difficultyDistribution: result.stats.acceptedByDifficulty,
     engineVersion: options.engineVersion,
+    schemaVersion: QUESTION_SCHEMA_VERSION,
     profile: options.profile,
     requestedCategoryCounts: options.requestedCategoryCounts ?? result.stats.acceptedByCategory,
     seed: options.seed,

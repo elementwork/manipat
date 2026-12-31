@@ -851,9 +851,12 @@ all disjoint outer components preserved (holes dropped, islands kept)
 ```
 
 Prompt uses a shaded pictorial/isometric-style object whose azimuth spin
-({0, 90, 180, 270} about +Z, recorded as `metadata.pictorialSpin`) is chosen
-so the silhouette-defining edges are maximally visible; seeds whose best
-spin hides too much of the decisive outline are rejected.
+({0, 90, 180, 270} about +Z, recorded as `metadata.pictorialSpin`) is drawn
+randomly from the spins whose decisive-edge visibility stays within 0.15 of
+the best and above the floor (not always the maximal spin — presentation
+varies so students cannot learn a fixed fingerprint); the pictorial may also
+be presented inverted (upside down, same camera). Seeds whose best spin
+hides too much of the decisive outline are rejected.
 
 Decision (2026-12-30): in-plane rotation and mirror/inverse variants of the
 correct silhouette are equivalent correct openings (arbitrary rotation
@@ -868,8 +871,10 @@ detect a zero-solution Aperture question — use `PatEngine.validateAsync`
 (CLI validate and batch generation already do).
 
 Batch 4 (2026-12-30): vocabulary returns to base + 1-3 features (keyhole
-template library K01-K06; advanced 4-6-feature composites capped at ~19% of
-the pool at d4/d5, 0% at d1/d2). Distractors are semantic near-misses
+template library K01-K06; advanced composites are a minority at every band:
+pool family weights give advanced 0 at d1/d2 and 1 of 9 weight at d3-d5
+(≤20% of the weighted pool, asserted in tests), with feature-count
+multipliers further capping 4+-feature composites at d5). Distractors are semantic near-misses
 (protrusion added/removed, feature shift, single-parameter proportion,
 true non-principal silhouette, wrong projection, concavity), each proven
 by the solver neither equivalent nor containing; mirror/rotation variants
@@ -909,6 +914,18 @@ diagonal composite (flat plate + back-left through-hole + front-right
 underside boss). Curved-view solver judgment remains correspondence-based
 (necessary, not sufficient); admission filtering rejects any candidate the
 solver cannot refute, so emitted distractors all carry named reasons.
+
+Re-audit leftover 2 (2026-12-30): semantic feature distractors
+(feature-kind-swap hole<->boss, feature-swap positions,
+feature-duplicate two-bosses/no-hole, feature-flip-side boss above
+instead of below) over detected feature groups (circle / wall pair /
+rectangle), plus a solver feature-status check deciding whole-group
+solid/dashed status in curved drawings from both given views'
+wall-pair evidence (covering surface level common to both views;
+wall-pair status equal in both side views; conservative guards skip
+ambiguous evidence). Band-5 composition measured: semantic ≈39%
+(≈37% in cylinder questions), visibility-flip ≈15%, no family >40%,
+line-count diff within ±1, no majority crack.
 
 Batch 3 (2026-12-30): shared geometry precision. Hidden-line classification
 computes exact visible intervals per logical edge (affine half-plane/depth
@@ -964,12 +981,17 @@ sparse supported voxel coordinates + painted exposed faces
 
 Painting convention:
 
-> all exposed faces are painted except the bottom face of any cube, which
-> is never painted — grounded, stacked, or floating alike (Research §9.3).
+> all exposed faces are painted except the ground-resting bottom; a
+> floating cube's exposed underside IS painted (Research §9.3, owner
+> decision 2026-12-30 per ADA instructions + DAT Bootcamp/eruditionprep).
+> Edge-only or corner-only contact is illegal (cemented = face-to-face).
+> paintingConvention is "exposed-except-ground-bottom"; stored questions
+> with the old "exposed-except-bottom" value fail validation.
 
 Batch 4 (2026-12-30): floating cubes (Research §9.2: held by a single side
 face, nothing beneath; edge/corner contact alone is not a connection) are
-generated at every band above d1, with single-cube ablation (add/remove,
+generated at every band (floatingRange d1 [0,1], d2 [1,1], d3 [1,2],
+d4 [2,2], d5 [2,3] — band means 0.5/1/1.5/2/2.5), with single-cube ablation (add/remove,
 exact picture-signature criterion) extending the batch-1 column ablation so
 no hidden cube is non-essential.
 
@@ -1101,6 +1123,12 @@ logical-line counts with a no-majority-value rule. Batch answer letters are
 balanced per 15-question block by rejection sampling (never option
 reordering), range quotas are near-uniform, and difficulty sequences are
 seed-shuffled; stats report letters, balance rejections and fallbacks.
+Versioning (re-audit leftover 5): engine 0.2.0 / question schema 2
+(`ENGINE_VERSION`/`QUESTION_SCHEMA_VERSION` in `packages/core/src/version.ts`);
+every question carries both stamps plus mandatory
+`metadata.difficultyComponents`. Legacy 0.1.0 artifacts are rejected by
+all six validators (`engine-version` check, readable regenerate reason;
+CLI validate exits 5) — stored banks must be regenerated.
 
 ---
 

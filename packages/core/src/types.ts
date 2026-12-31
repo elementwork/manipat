@@ -68,6 +68,7 @@ export interface PatQuestion<
 > {
   readonly id: string;
   readonly engineVersion: string;
+  readonly schemaVersion: number;
   readonly type: TType;
   readonly seed: string;
   readonly templateId: string;

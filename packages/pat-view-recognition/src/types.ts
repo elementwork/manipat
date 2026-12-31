@@ -17,7 +17,14 @@ export type TfeDistractorMutation =
   | "mirror-view"
   | "dimension-change"
   | "add-edge"
-  | "delete-edge";
+  | "delete-edge"
+  // Semantic feature mutations (re-audit leftover 2): whole feature
+  // groups (hole/boss circle, wall pair, box rectangle) transformed
+  // the way published DAT examples build wrong answers.
+  | "feature-kind-swap"
+  | "feature-swap"
+  | "feature-duplicate"
+  | "feature-flip-side";
 
 export interface TfeChoice extends TfeDiagram {
   readonly mutation?: TfeDistractorMutation;
@@ -67,6 +74,7 @@ export type TfeInconsistencyKind =
   | "extent-alignment"
   | "segment-correspondence"
   | "given-completeness"
+  | "feature-status"
   | "no-orthogonal-solid";
 
 export interface TfeInconsistency {

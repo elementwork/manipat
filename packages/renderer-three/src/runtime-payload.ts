@@ -1,5 +1,6 @@
 import type { Vec3 } from "@manipat/core";
 import type { CanonicalMesh } from "@manipat/geometry";
+import type { PictorialPresentation } from "./cameras.js";
 
 export type RuntimeVisualizationCategory =
   | "aperture"
@@ -39,6 +40,12 @@ export interface RuntimeMeshVisualization extends RuntimeVisualizationBase {
   readonly mesh: SerializedCanonicalMesh;
   /** Optional rotation that aligns the object with the scored target projection. */
   readonly targetRotationDegrees?: Vec3;
+  /**
+   * Printed pictorial presentation (Aperture spin + inversion). When present
+   * the interactive preview starts at that exact camera pose so it matches
+   * the question figure; reset returns to it.
+   */
+  readonly pictorialPresentation?: PictorialPresentation;
   /** Feature groups to reveal as an explanation overlay. */
   readonly highlightFeatureIds?: readonly string[];
 }

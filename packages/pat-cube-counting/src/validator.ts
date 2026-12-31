@@ -1,4 +1,4 @@
-import type { ValidationCheck } from "@manipat/core";
+import { questionVersionCheck, type ValidationCheck } from "@manipat/core";
 import { passesColumnAblation, passesCubeAblation } from "./ablation.js";
 import { CUBE_DIFFICULTY_SPECS, MAX_CUBE_COUNT, cubeStructureMetrics } from "./difficulty.js";
 import { visibleVoxelFaces } from "./render.js";
@@ -64,6 +64,7 @@ export const validateCubeCountingQuestion = (
     && components.downgradedFrom === null;
   const compactBlock = metrics.structureKind === "compact-block";
   const checks = [
+    questionVersionCheck(question),
     // Face-adjacency connectivity: a cube touching the structure only
     // along an edge or a corner is not connected (Research §9.3).
     check("connected", structure.isConnected()),
@@ -78,9 +79,10 @@ export const validateCubeCountingQuestion = (
         ({ x, y, z }) => structure.sideNeighbors(x, y, z).length > 0,
       ) && structure.unsupportedCubes().length === 0,
     ),
-    // Bottom face of any cube is never painted (Research §9.3),
-    // including a floating cube's exposed underside.
-    check("painting-convention", figure.paintingConvention === "exposed-except-bottom"),
+    // Only the ground-resting bottom is unpainted (Research §9.3,
+    // owner decision 2026-12-30); a floating cube's exposed underside
+    // is painted. The superseded "exposed-except-bottom" value fails.
+    check("painting-convention", figure.paintingConvention === "exposed-except-ground-bottom"),
     check(
       "floating-count-consistent",
       (figure.floatingCount === undefined || figure.floatingCount === structure.floatingCount)

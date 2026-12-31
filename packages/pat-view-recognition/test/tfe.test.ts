@@ -51,9 +51,9 @@ describe("TfeGenerator", () => {
       expect(new Set(question.choices.map(({ svg }) => svg)).size).toBe(4);
       const mutations = question.choices.flatMap(({ mutation }) => mutation === undefined ? [] : [mutation]);
       expect(new Set(mutations).size).toBeGreaterThanOrEqual(2);
-      // Batch 5: all eight mutation kinds are produced across bands
-      // (distribution asserted in batch5.test.ts).
-      expect(question.metadata.distractorModel).toBe("missing-view-semantic-v5-difficulty-bands");
+      // Twelve mutation kinds incl. semantic feature mutations
+      // (distribution asserted in batch5/semantic tests).
+      expect(question.metadata.distractorModel).toBe("missing-view-semantic-v6-feature-mutations");
       expect(Number(question.metadata.projectionSubdivisions ?? 0)).toBe(6);
       expect(question.templateId.startsWith("TFE")).toBe(true);
       expect(Number(question.metadata.totalProjectionInformation ?? 0)).toBeGreaterThanOrEqual(

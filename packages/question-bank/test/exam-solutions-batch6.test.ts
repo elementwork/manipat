@@ -111,7 +111,9 @@ describe("solutions explanations match the actual question", () => {
     for (const faceId of form.explanation.markedFaces) {
       const pattern = form.prompt.net.faces.find((face) => face.faceId === faceId)?.pattern;
       expect(pattern, faceId).toBeDefined();
-      expect(html).toContain(faceId);
+      // Re-audit P2-10: faces are described by pattern/shape/net position;
+      // the internal face id itself must not appear.
+      expect(html).not.toContain(faceId);
       // The pattern kind is described, not just the face id listed.
       const kindWord = (pattern?.kind ?? "").split("-")[0] ?? "";
       expect(html.toLowerCase()).toContain(kindWord === "half" ? "half-shaded" : kindWord);
@@ -150,9 +152,13 @@ describe("solutions explanations match the actual question", () => {
     const paper = questions.find((question) => question.type === "paper-folding");
     if (paper?.type !== "paper-folding") throw new Error("paper question missing");
     const paperHtml = renderQuestionExplanationHtml(paper);
+    // Re-audit P2-10: layer ids are internal; the explanation cites the
+    // pierced-layer count per punch instead.
     for (const layers of Object.values(paper.explanation.punchLayers)) {
-      for (const layer of layers) expect(paperHtml).toContain(layer);
+      for (const layer of layers) expect(paperHtml).not.toContain(layer);
+      expect(paperHtml).toContain(`penetrates ${layers.length} layer`);
     }
+    expect(paperHtml).toContain("Why the distractors fail");
     expect(paperHtml).toContain(`${paper.explanation.finalHoles.length} hole`);
 
     const cube = questions.find((question) => question.type === "cube-counting");
@@ -160,5 +166,19 @@ describe("solutions explanations match the actual question", () => {
     const cubeHtml = renderQuestionExplanationHtml(cube);
     expect(cubeHtml).toContain(`contains ${cube.prompt.figure.cubes.length} cubes`);
     expect(cubeHtml).toContain(`exactly ${cube.explanation.targetPaintedFaces} painted`);
+  }, 60_000);
+});
+
+describe("cube shared-figure groups of four", () => {
+  it("renders four rows without clipping the fourth", async () => {
+    const engine = await createPatEngine();
+    const group = await engine.generateCandidateGroup(
+      { type: "cube-counting", seed: "exam-four", difficulty: 3 },
+      4,
+    );
+    expect(group).toHaveLength(4);
+    const html = renderExamHtml(group, examOptions(group));
+    expect(html).toContain('viewBox="0 0 1225 374"');
+    expect(html.match(/How many cubes have exactly/gu)).toHaveLength(4);
   }, 60_000);
 });

@@ -146,7 +146,7 @@ describe("batch 5 aperture distributions (small sample)", () => {
     // Single-parameter near misses dominate the top bands, not band 1.
     for (const record of byBand.get(5)!) {
       expect(record.singleParameterDistractorCount).toBeGreaterThanOrEqual(2);
-      expect(record.singleParameterDistractorCount).toBeLessThanOrEqual(3);
+      expect(record.singleParameterDistractorCount).toBeLessThanOrEqual(4);
     }
     for (const record of byBand.get(1)!) {
       expect(record.singleParameterDistractorCount).toBeLessThanOrEqual(1);

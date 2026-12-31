@@ -20,7 +20,15 @@ describe("unified question engine and storage", () => {
     const engine = await createPatEngine();
     for (const type of PAT_CATEGORIES) {
       const question = await engine.generate({ type, seed: `engine:${type}`, difficulty: 3 });
-      expect(engine.validate(question), type).toMatchObject({ passed: true, type });
+      // Synchronous Aperture validation is solver-incomplete by design:
+      // it must report "incomplete", never a silent pass.
+      expect(engine.validate(question), type).toMatchObject(
+        type === "aperture"
+          ? { passed: false, status: "incomplete", type }
+          : { passed: true, status: "passed", type },
+      );
+      expect(await engine.validateAsync(question), type)
+        .toMatchObject({ passed: true, status: "passed", type });
       expect(engine.render(question).length, `${type} assets`).toBeGreaterThan(0);
     }
   });
@@ -61,7 +69,7 @@ describe("unified question engine and storage", () => {
       profile: "test",
       difficulty: "2-4",
       engineVersion: engine.engineVersion,
-      cliVersion: "0.1.0",
+      cliVersion: "0.2.0",
     } as const;
     const directory = await mkdtemp(path.join(tmpdir(), "manipat-bank-"));
     await persistBatch(result, { outputDirectory: directory, ...persistOptions });
@@ -98,7 +106,7 @@ describe("unified question engine and storage", () => {
       profile: "test",
       difficulty: "3",
       engineVersion: engine.engineVersion,
-      cliVersion: "0.1.0",
+      cliVersion: "0.2.0",
       requestedCategoryCounts: Object.fromEntries(PAT_CATEGORIES.map((type) => [type, 1])),
       acceptedCategoryCounts: Object.fromEntries(PAT_CATEGORIES.map((type) => [type, 1])),
       difficultyDistribution: { 3: PAT_CATEGORIES.length },

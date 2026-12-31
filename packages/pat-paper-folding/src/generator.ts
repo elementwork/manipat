@@ -1,10 +1,14 @@
 import {
   canonicalStringify,
+  ENGINE_VERSION,
+  QUESTION_SCHEMA_VERSION,
   createRandomSource,
   fingerprint64,
   type JsonValue,
   type RandomSource,
   type Vec2,
+  deriveDifficultyScore,
+  difficultyRamp,
 } from "@manipat/core";
 import {
   PAPER_DIFFICULTY_SPECS,
@@ -832,12 +836,19 @@ export const generatePaperFoldingQuestion = (
       peelBackCount,
       halfHoleCount,
     };
-    const rawDifficulty = folds.length * 10 + punches.length * 3 + correctHoles.length
-      + partialFoldCount * 2 + peelBackCount * 3 + halfHoleCount * 2
-      + Math.max(0, 6 - medianDistance) * 2;
+    // Score derived from measured components; nearer distractors
+    // (smaller median distance) are harder. Not the band label.
+    const difficultyScore = deriveDifficultyScore([
+      { value: difficultyRamp(folds.length, 1, 3), weight: 2 },
+      { value: difficultyRamp(punches.length, 1, 2) },
+      { value: difficultyRamp(correctHoles.length, 2, 12) },
+      { value: difficultyRamp(partialFoldCount + peelBackCount + halfHoleCount, 0, 3) },
+      { value: 1 - difficultyRamp(medianDistance, 1, 6), weight: 2 },
+    ]);
     const base: PaperFoldingQuestion = {
       id: `paper-folding-${fingerprint64(`${seed}:${difficulty}:${questionFingerprint}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
-      engineVersion: "0.1.0",
+      engineVersion: ENGINE_VERSION,
+    schemaVersion: QUESTION_SCHEMA_VERSION,
       type: "paper-folding",
       seed,
       templateId: `state-valid-${folds.map(({ id }) => id).join("-")}`,
@@ -863,8 +874,7 @@ export const generatePaperFoldingQuestion = (
         finalHoles: correctHoles,
       },
       difficulty: {
-        raw: rawDifficulty,
-        normalized: Math.min(1, rawDifficulty / 50),
+        ...difficultyScore,
         band: difficulty,
         components: {
           foldCount: folds.length,

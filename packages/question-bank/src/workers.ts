@@ -29,6 +29,7 @@ const mergeResults = (results: readonly BatchResult[]): BatchResult => {
   const acceptedByCategoryDifficulty: Record<string, Record<string, number>> = {};
   const difficultyFallbacksByCategory: Record<string, number> = {};
   const difficultyFallbackTransitions: Record<string, number> = {};
+  const similarityBandFallbacksByDifficulty: Record<string, number> = {};
   const attemptsByCategory: Record<string, number> = {};
   const failedAttemptsByCategory: Record<string, number> = {};
   let generated = 0;
@@ -43,6 +44,7 @@ const mergeResults = (results: readonly BatchResult[]): BatchResult => {
   let accepted = 0;
   let answerBalanceRejected = 0;
   let difficultyFallbacks = 0;
+  let similarityBandFallbacks = 0;
   for (const { stats } of results) {
     generated += stats.generated;
     rejectedTotal += stats.rejectedTotal;
@@ -56,6 +58,7 @@ const mergeResults = (results: readonly BatchResult[]): BatchResult => {
     accepted += stats.accepted;
     answerBalanceRejected += stats.answerBalanceRejected;
     difficultyFallbacks += stats.difficultyFallbacks;
+    similarityBandFallbacks += stats.similarityBandFallbacks;
     addCounts(rejected, stats.rejected);
     addCounts(acceptedByCategory, stats.acceptedByCategory);
     addCounts(acceptedByDifficulty, stats.acceptedByDifficulty);
@@ -66,6 +69,7 @@ const mergeResults = (results: readonly BatchResult[]): BatchResult => {
     addNestedCounts(acceptedByCategoryDifficulty, stats.acceptedByCategoryDifficulty);
     addCounts(difficultyFallbacksByCategory, stats.difficultyFallbacksByCategory);
     addCounts(difficultyFallbackTransitions, stats.difficultyFallbackTransitions);
+    addCounts(similarityBandFallbacksByDifficulty, stats.similarityBandFallbacksByDifficulty);
     addCounts(attemptsByCategory, stats.attemptsByCategory);
     addCounts(failedAttemptsByCategory, stats.failedAttemptsByCategory);
   }
@@ -79,6 +83,9 @@ const mergeResults = (results: readonly BatchResult[]): BatchResult => {
     duplicateRejected,
     exactDuplicateRejected,
     nearDuplicateRejected,
+    // Every worker ran the same dedup settings; report them once.
+    dedupMode: results[0]?.stats.dedupMode ?? "near",
+    nearThresholdScale: results[0]?.stats.nearThresholdScale ?? 1,
     validationRejected,
     groupRollbackRejected,
     accepted,
@@ -94,6 +101,11 @@ const mergeResults = (results: readonly BatchResult[]): BatchResult => {
     difficultyFallbacks,
     difficultyFallbacksByCategory,
     difficultyFallbackTransitions,
+    similarityBandFallbacks,
+    similarityBandFallbacksByDifficulty,
+    similarityBandFallbackRate: (acceptedByCategory.aperture ?? 0) === 0
+      ? 0
+      : similarityBandFallbacks / (acceptedByCategory.aperture ?? 1),
   };
   return {
     questions: results.flatMap(({ questions }) => questions),

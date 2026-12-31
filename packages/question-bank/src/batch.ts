@@ -12,6 +12,22 @@ export interface DifficultyMix {
 
 export type DifficultyRequest = DifficultyBand | readonly [DifficultyBand, DifficultyBand] | DifficultyMix;
 
+/**
+ * Semantic duplicate handling for a batch:
+ * - `"near"` (default): reject exact and near duplicates.
+ * - `"exact"`: reject only semantically identical questions; near
+ *   duplicates are admitted.
+ * - `"off"`: no semantic duplicate rejection at all; repeats may be
+ *   emitted. The duplicate-id guard still applies.
+ *
+ * Relaxing from the default is the escape hatch for large
+ * low-difficulty batches whose unique-question space saturates
+ * (Paper d1 has only ~10^2 semantically distinct questions, Cube d1
+ * fewer still under near matching): with `"near"` such a batch cannot
+ * reach its target and fails atomically instead of emitting repeats.
+ */
+export type DedupMode = "near" | "exact" | "off";
+
 export interface BatchConfig {
   readonly seed: string;
   readonly categories: Readonly<Partial<Record<PatQuestionType, number>>>;
@@ -24,11 +40,20 @@ export interface BatchConfig {
    * never re-emits a question that is already in the bank (batch 6).
    */
   readonly existingQuestions?: readonly AnyPatQuestion[];
+  /** Semantic duplicate handling; default `"near"`. See {@link DedupMode}. */
+  readonly dedup?: DedupMode;
+  /**
+   * Multiplier (0..1) on every per-type near-duplicate threshold;
+   * default 1. Lower relaxes near rejection, 0 is exact-only. Only
+   * meaningful with `dedup: "near"` (the default); combining it with
+   * `"exact"`/`"off"` is a configuration error.
+   */
+  readonly nearThresholdScale?: number;
 }
 
 const BATCH_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "seed", "categories", "difficulty", "categoryDifficulty", "maxAttemptsPerQuestion",
-  "existingQuestions",
+  "existingQuestions", "dedup", "nearThresholdScale",
 ]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -156,6 +181,26 @@ export const validateBatchConfig = (config: BatchConfig): void => {
       `Batch config maxAttemptsPerQuestion must be a positive integer, got ${String(config.maxAttemptsPerQuestion)}`,
     );
   }
+  if (config.dedup !== undefined
+    && config.dedup !== "near" && config.dedup !== "exact" && config.dedup !== "off") {
+    throw new ConfigurationError(
+      `Batch config dedup must be "near", "exact", or "off", got ${String(config.dedup)}`,
+    );
+  }
+  if (config.nearThresholdScale !== undefined) {
+    if (typeof config.nearThresholdScale !== "number"
+      || !Number.isFinite(config.nearThresholdScale)
+      || config.nearThresholdScale < 0 || config.nearThresholdScale > 1) {
+      throw new ConfigurationError(
+        `Batch config nearThresholdScale must be a number from 0 to 1, got ${String(config.nearThresholdScale)}`,
+      );
+    }
+    if (config.dedup !== undefined && config.dedup !== "near") {
+      throw new ConfigurationError(
+        `Batch config nearThresholdScale only applies with dedup "near", got dedup "${config.dedup}"`,
+      );
+    }
+  }
 };
 
 export interface CandidateTrace {
@@ -203,6 +248,10 @@ export interface GenerationStats {
   readonly duplicateRejected: number;
   readonly exactDuplicateRejected: number;
   readonly nearDuplicateRejected: number;
+  /** Dedup mode the batch ran with (`"near"` unless relaxed). */
+  readonly dedupMode: DedupMode;
+  /** Near-threshold multiplier the batch ran with (1 unless relaxed). */
+  readonly nearThresholdScale: number;
   /** Candidates that failed validation (their group was rolled back). */
   readonly validationRejected: number;
   /**
@@ -239,6 +288,16 @@ export interface GenerationStats {
   readonly difficultyFallbacksByCategory: Readonly<Record<string, number>>;
   /** Fallback transitions keyed `"from->to"` by difficulty band. */
   readonly difficultyFallbackTransitions: Readonly<Record<string, number>>;
+  /**
+   * Accepted Aperture questions whose median distractor similarity
+   * missed the band's similarity band (`similarityBandMet: false` in
+   * their difficulty components). Soft-target misses are accepted but
+   * never silent: they are counted here, split by band, with the rate
+   * over accepted Aperture questions (0 when none were accepted).
+   */
+  readonly similarityBandFallbacks: number;
+  readonly similarityBandFallbacksByDifficulty: Readonly<Record<string, number>>;
+  readonly similarityBandFallbackRate: number;
 }
 
 export interface BatchResult {
@@ -482,6 +541,7 @@ interface MutableBatchState {
   acceptedByCategoryDifficulty: Record<string, Record<string, number>>;
   difficultyFallbacksByCategory: Record<string, number>;
   difficultyFallbackTransitions: Record<string, number>;
+  similarityBandFallbacksByDifficulty: Record<string, number>;
   rejectedTotal: number;
   answerBalanceRejected: number;
   exactDuplicateRejected: number;
@@ -489,6 +549,7 @@ interface MutableBatchState {
   validationRejected: number;
   groupRollbackRejected: number;
   difficultyFallbacks: number;
+  similarityBandFallbacks: number;
 }
 
 const newMutableBatchState = (): MutableBatchState => ({
@@ -502,6 +563,7 @@ const newMutableBatchState = (): MutableBatchState => ({
   acceptedByCategoryDifficulty: {},
   difficultyFallbacksByCategory: {},
   difficultyFallbackTransitions: {},
+  similarityBandFallbacksByDifficulty: {},
   rejectedTotal: 0,
   answerBalanceRejected: 0,
   exactDuplicateRejected: 0,
@@ -509,7 +571,19 @@ const newMutableBatchState = (): MutableBatchState => ({
   validationRejected: 0,
   groupRollbackRejected: 0,
   difficultyFallbacks: 0,
+  similarityBandFallbacks: 0,
 });
+
+/** Human-readable difficulty request for error messages. */
+const describeDifficultyRequest = (request: DifficultyRequest): string => {
+  if (typeof request === "number") return `difficulty ${request}`;
+  if (isDifficultyMix(request)) {
+    const weights = Object.entries(request.weights)
+      .map(([band, weight]) => `${band}:${weight}`).join(", ");
+    return `difficulty mix {${weights}}`;
+  }
+  return `difficulty ${request[0]}-${request[1]}`;
+};
 
 /**
  * Generates a batch category by category. Each candidate group (a single
@@ -543,7 +617,13 @@ export const generateBatch = async (
   const questions: AnyPatQuestion[] = [];
   const traces: CandidateTrace[] = [];
   const existingQuestions = config.existingQuestions ?? [];
-  const duplicateDetector = new QuestionDuplicateDetector(existingQuestions);
+  const dedupMode: DedupMode = config.dedup ?? "near";
+  const nearThresholdScale = config.nearThresholdScale ?? 1;
+  const detectorOptions = {
+    rejectNearDuplicates: dedupMode === "near",
+    thresholdScale: nearThresholdScale,
+  };
+  const duplicateDetector = new QuestionDuplicateDetector(existingQuestions, detectorOptions);
   const committedIds = new Set(existingQuestions.map(({ id }) => id));
   let state = newMutableBatchState();
   let generated = 0;
@@ -603,6 +683,16 @@ export const generateBatch = async (
       increment(state.difficultyFallbacksByCategory, type);
       increment(state.difficultyFallbackTransitions, `${fallbackFrom}->${fallbackTo}`);
     }
+
+    if (type === "aperture") {
+      const components = question.metadata.difficultyComponents as
+        | { readonly similarityBandMet?: unknown }
+        | undefined;
+      if (components?.similarityBandMet === false) {
+        state.similarityBandFallbacks += 1;
+        increment(state.similarityBandFallbacksByDifficulty, bandKey);
+      }
+    }
   };
 
   for (const [type, requested] of Object.entries(config.categories) as Array<[PatQuestionType, number]>) {
@@ -640,7 +730,7 @@ export const generateBatch = async (
       try {
         const remainingTotal = requested - accepted;
         // Cube Counting questions intentionally share one figure in groups of
-        // up to three. Cap a group at the current band's remaining quota so
+        // up to four. Cap a group at the current band's remaining quota so
         // the shared-figure optimization cannot distort the requested
         // range/mix distribution.
         const maximumGroupCount = type === "cube-counting"
@@ -697,15 +787,19 @@ export const generateBatch = async (
           }
           // Semantic dedup pre-check (non-mutating): exact and near
           // duplicates of committed/existing questions, plus staged
-          // siblings within this group.
-          const duplicate = duplicateDetector.check(question);
-          const stagedDuplicate = staged.length === 0
+          // siblings within this group. Skipped entirely when dedup is
+          // "off"; in "exact" mode near duplicates are admitted.
+          const duplicateStatus = dedupMode === "off"
             ? undefined
-            : new QuestionDuplicateDetector(staged).check(question);
-          const duplicateStatus = duplicate.status !== "new"
-            ? duplicate.status
-            : stagedDuplicate?.status;
-          if (duplicateStatus === "exact" || duplicateStatus === "near") {
+            : (() => {
+              const duplicate = duplicateDetector.check(question);
+              const stagedDuplicate = staged.length === 0
+                ? undefined
+                : new QuestionDuplicateDetector(staged, detectorOptions).check(question);
+              return duplicate.status !== "new" ? duplicate.status : stagedDuplicate?.status;
+            })();
+          if (duplicateStatus === "exact"
+            || (duplicateStatus === "near" && dedupMode === "near")) {
             const reason = duplicateStatus === "exact" ? "duplicate" : "duplicate-near";
             rejectCandidate(
               reason,
@@ -728,8 +822,16 @@ export const generateBatch = async (
         // exact/near status and only that question is dropped.
         const survivors: AnyPatQuestion[] = [];
         for (const question of staged) {
+          if (dedupMode === "off") {
+            committedIds.add(question.id);
+            survivors.push(question);
+            continue;
+          }
           const result = duplicateDetector.acceptDetailed(question);
-          if (result.status === "new") {
+          // "near" here means admitted in exact mode (rejectNearDuplicates
+          // is off, so acceptDetailed indexed it); only a refusal drops.
+          if (result.status === "new"
+            || (result.status === "near" && dedupMode === "exact")) {
             committedIds.add(question.id);
             survivors.push(question);
           } else {
@@ -800,8 +902,30 @@ export const generateBatch = async (
       }
     }
     if (accepted < requested) {
+      const duplicateRejections = state.exactDuplicateRejected + state.nearDuplicateRejected;
+      const suggestions = [
+        "mix difficulty bands (e.g. --difficulty 1-2 or --difficulty-mix 1:1,2:1) "
+          + "so the batch draws on a larger unique-question space",
+      ];
+      if (duplicateRejections > 0 && dedupMode === "near") {
+        suggestions.push(
+          "relax duplicate detection (--near-threshold <0..1> to shrink the "
+            + "near-duplicate radius, --dedup exact to admit near duplicates, "
+            + "or --dedup off to admit repeats)",
+        );
+      } else if (duplicateRejections > 0 && dedupMode === "exact") {
+        suggestions.push(
+          "relax duplicate detection further (--dedup off admits repeats; "
+            + "the unique-question space at this band may simply be smaller "
+            + "than the requested count)",
+        );
+      }
       throw new GenerationTargetError(
-        `Generated ${accepted}/${requested} ${type} questions after ${categoryAttempts} attempts`,
+        `Generated ${accepted}/${requested} ${type} questions `
+          + `(${describeDifficultyRequest(difficultyRequest)}, dedup ${dedupMode}`
+          + `${dedupMode === "near" ? `, near-threshold scale ${nearThresholdScale}` : ""}) `
+          + `after ${categoryAttempts} attempts; no partial batch was emitted. `
+          + `To reach ${requested}: ${suggestions.join("; or ")}.`,
         {
           category: type,
           requested,
@@ -811,6 +935,11 @@ export const generateBatch = async (
           generated,
           rejected: { ...state.rejected },
           failedAttempts,
+          difficulty: describeDifficultyRequest(difficultyRequest),
+          dedupMode,
+          nearThresholdScale,
+          exactDuplicateRejected: state.exactDuplicateRejected,
+          nearDuplicateRejected: state.nearDuplicateRejected,
         },
       );
     }
@@ -829,6 +958,8 @@ export const generateBatch = async (
       duplicateRejected: state.exactDuplicateRejected + state.nearDuplicateRejected,
       exactDuplicateRejected: state.exactDuplicateRejected,
       nearDuplicateRejected: state.nearDuplicateRejected,
+      dedupMode,
+      nearThresholdScale,
       validationRejected: state.validationRejected,
       groupRollbackRejected: state.groupRollbackRejected,
       acceptedByCategory: state.acceptedByCategory,
@@ -842,6 +973,11 @@ export const generateBatch = async (
       difficultyFallbacks: state.difficultyFallbacks,
       difficultyFallbacksByCategory: state.difficultyFallbacksByCategory,
       difficultyFallbackTransitions: state.difficultyFallbackTransitions,
+      similarityBandFallbacks: state.similarityBandFallbacks,
+      similarityBandFallbacksByDifficulty: state.similarityBandFallbacksByDifficulty,
+      similarityBandFallbackRate: (state.acceptedByCategory.aperture ?? 0) === 0
+        ? 0
+        : state.similarityBandFallbacks / (state.acceptedByCategory.aperture ?? 1),
     },
     traces,
   };

@@ -12,6 +12,16 @@ export interface GenerationTargetDetails {
   readonly rejected: Readonly<Record<string, number>>;
   /** Attempts that threw (generation or validation) across the whole batch. */
   readonly failedAttempts: number;
+  /** Human-readable difficulty request for `category` (e.g. "difficulty 1"). */
+  readonly difficulty: string;
+  /** Dedup mode the batch ran with ("near" | "exact" | "off"). */
+  readonly dedupMode: string;
+  /** Near-threshold multiplier the batch ran with (1 unless relaxed). */
+  readonly nearThresholdScale: number;
+  /** Exact-duplicate rejections across the whole batch. */
+  readonly exactDuplicateRejected: number;
+  /** Near-duplicate rejections across the whole batch. */
+  readonly nearDuplicateRejected: number;
 }
 
 /**

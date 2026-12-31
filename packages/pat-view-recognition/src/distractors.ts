@@ -8,6 +8,10 @@ import {
   tfeViewLineMetrics,
   type TfeDifficultyBand,
 } from "./difficulty.js";
+import {
+  detectTfeFeatureGroups,
+  type TfeFeatureGroup,
+} from "./features.js";
 import { analyzeTfeChoice } from "./solver.js";
 import type {
   TfeDistractorMutation,
@@ -21,8 +25,9 @@ export interface TfeDistractor {
   /**
    * Drawn perturbation magnitude in percent (band range, difficulty.ts)
    * for move-line / shorten-line / dimension-change / add-edge; null
-   * for mirror-view / visibility-flip / delete-edge / wrong-projection,
-   * which perturb no continuous parameter.
+   * for mirror-view / visibility-flip / delete-edge / wrong-projection
+   * and the semantic feature mutations, which perturb no continuous
+   * parameter.
    */
   readonly perturbationPct: number | null;
   /** Logical line-count difference from the correct view (-1, 0 or +1). */
@@ -147,10 +152,11 @@ const mapSegment = (
  * given views (batch 2 distractor admission), and selecting a set that
  * cannot be cracked by majority size or majority line count (batch 5).
  *
- * All eight mutation kinds are constructed (audit §6.2: five of the
- * eight were previously never produced):
+ * All twelve mutation kinds are constructed (audit §6.2; semantic
+ * feature mutations added in re-audit leftover 2):
  * - mirror-view: whole drawing mirrored (feature on the wrong side);
- * - visibility-flip: one interior line solid<->dashed;
+ * - visibility-flip: one interior line, or one whole feature group
+ *   (circle chain / wall pair), solid<->dashed;
  * - dimension-change: whole drawing rescaled (both axes, or one axis);
  * - move-line: one interior feature line displaced sideways, connected
  *   perpendicular lines extended/shortened so the drawing stays coherent;
@@ -158,7 +164,15 @@ const mapSegment = (
  * - add-edge: an extra interior feature line parallel to a real one;
  * - delete-edge: one interior feature line omitted;
  * - wrong-projection: another projection's drawing (a given view, or
- *   the transposed correct view) presented at the correct size.
+ *   the transposed correct view) presented at the correct size;
+ * - feature-kind-swap: a hole drawn as a boss or a boss as a hole
+ *   (feature group's solid/dashed status inverted as a unit);
+ * - feature-swap: two features exchange positions (the diagonal
+ *   hole/boss pair swapped left-right / front-back);
+ * - feature-duplicate: one feature redrawn in another feature's kind
+ *   (two bosses and no hole, or two holes and no boss);
+ * - feature-flip-side: a feature reflected to the opposite side of
+ *   the drawing (boss above the plate instead of below, or vice versa).
  *
  * Magnitude ladder: move/shorten/dimension/add magnitudes are drawn
  * from the band's perturbation range (difficulty.ts), and mutation
@@ -198,7 +212,9 @@ export const generateTfeDistractorsWithStats = (
     difficulty: options.difficulty ?? 3,
     random,
   });
-  return admitAndSelectTfeDistractors(correct, context, candidates, spec, random);
+  return admitAndSelectTfeDistractors(
+    correct, context, candidates, spec, random, options.difficulty ?? 3,
+  );
 };
 
 const segmentKeys = (view: OrthographicView): Set<string> => {
@@ -298,6 +314,20 @@ export const tfeDistractorCandidates = (
     mutation === "wrong-projection" ? undefined : 0,
   );
 
+  // Feature groups (circle / wall pair / rectangle) for the semantic
+  // mutations and group visibility flips below.
+  const featureGroups = detectTfeFeatureGroups(segments, correct.bounds);
+  const flipStatus = (status: TaggedSegment["status"]): TaggedSegment["status"] =>
+    status === "visible" ? "hidden" : "visible";
+  const withGroupTransformed = (
+    group: TfeFeatureGroup,
+    mapper: (segment: TaggedSegment) => TaggedSegment,
+  ): readonly TaggedSegment[] => {
+    const members = new Set(group.segmentIndices);
+    return segments.map((segment, index) =>
+      members.has(index) ? mapper(segment) : segment);
+  };
+
   // --- mirror-view -------------------------------------------------------
   transformWholeView("mirror-view", ([x, y]) => [2 * center[0] - x, y], null);
   transformWholeView("mirror-view", ([x, y]) => [x, 2 * center[1] - y], null);
@@ -308,24 +338,307 @@ export const tfeDistractorCandidates = (
   );
 
   // --- visibility-flip ---------------------------------------------------
-  // With diagonal edges present the exact orthogonal-solid check cannot
-  // decide a status flip, and correspondence checks ignore status, so
-  // flip candidates cannot be admitted. Two are still constructed so
-  // admission accounting records their rejection; the rest are skipped.
+  // Single interior line flips (decided by the orthogonal-solid SAT in
+  // axis-aligned drawings), plus feature-group flips the solver's
+  // feature-status check can decide in curved drawings: one wall of a
+  // pair flipped against its mate, a quarter of a circle chain
+  // flipped, or a whole rectangle (pocket) flipped. Whole circle/pair
+  // flips are labelled feature-kind-swap below, not visibility-flip.
   const hasDiagonalSegment = [...context.givenViews.map(({ view }) => view), correct]
     .some((view) => [...view.visible, ...view.hidden].some((segment) =>
       Math.abs(segment.a[0] - segment.b[0]) > 1e-9
       && Math.abs(segment.a[1] - segment.b[1]) > 1e-9));
   {
+    for (const group of featureGroups) {
+      if (group.kind === "rectangle") {
+        add(
+          "visibility-flip",
+          withGroupTransformed(group, (segment) => ({
+            ...segment,
+            status: flipStatus(segment.status),
+          })),
+          null,
+        );
+      } else if (group.kind === "pair") {
+        const wall = group.segmentIndices
+          .map((index) => segments[index]!)
+          .sort((a, b) => segmentLength(b) - segmentLength(a))[0]!;
+        add(
+          "visibility-flip",
+          segments.map((segment) => segment === wall
+            ? { ...segment, status: flipStatus(segment.status) }
+            : segment),
+          null,
+        );
+      } else {
+        const byAngle = [...group.segmentIndices].sort((first, second) => {
+          const angle = (index: number): number => {
+            const [x, y] = midpoint(segments[index]!);
+            return Math.atan2(y - group.center[1], x - group.center[0]);
+          };
+          return angle(first) - angle(second);
+        });
+        const quarter = new Set(byAngle.slice(0, Math.max(2, Math.floor(byAngle.length / 4))));
+        add(
+          "visibility-flip",
+          segments.map((segment, index) => quarter.has(index)
+            ? { ...segment, status: flipStatus(segment.status) }
+            : segment),
+          null,
+        );
+      }
+    }
     const ranked = rankedFeatureSegments(segments, correct);
     for (const target of ranked.slice(0, hasDiagonalSegment ? 2 : 4)) {
       add(
         "visibility-flip",
         segments.map((segment) => segment === target
-          ? { ...segment, status: segment.status === "visible" ? "hidden" as const : "visible" as const }
+          ? { ...segment, status: flipStatus(segment.status) }
           : segment),
         null,
       );
+    }
+  }
+
+  // --- semantic feature mutations ----------------------------------------
+  // Whole feature groups transformed as units (features.ts). Admission
+  // still requires a solver refutation with a named reason: kind-swap
+  // and duplicate-by-status are decided by feature-status, position
+  // swap / flip-side / duplicate-by-shape by segment correspondence
+  // and given-completeness.
+  {
+    const insideBounds = (group: TfeFeatureGroup, delta: Vec2): boolean =>
+      group.bbox.min[0] + delta[0] >= correct.bounds.min[0] - TOL
+      && group.bbox.max[0] + delta[0] <= correct.bounds.max[0] + TOL
+      && group.bbox.min[1] + delta[1] >= correct.bounds.min[1] - TOL
+      && group.bbox.max[1] + delta[1] <= correct.bounds.max[1] + TOL;
+
+    // feature-kind-swap: hole <-> boss (group status inverted).
+    for (const group of featureGroups) {
+      if (group.kind === "rectangle") continue;
+      add(
+        "feature-kind-swap",
+        withGroupTransformed(group, (segment) => ({
+          ...segment,
+          status: flipStatus(segment.status),
+        })),
+        null,
+      );
+    }
+
+    const bboxOverlapRatio = (
+      first: TfeFeatureGroup["bbox"],
+      second: TfeFeatureGroup["bbox"],
+    ): number => {
+      const overlapX = Math.min(first.max[0], second.max[0])
+        - Math.max(first.min[0], second.min[0]);
+      const overlapY = Math.min(first.max[1], second.max[1])
+        - Math.max(first.min[1], second.min[1]);
+      if (overlapX <= 0 || overlapY <= 0) return 0;
+      const area = (box: TfeFeatureGroup["bbox"]): number =>
+        (box.max[0] - box.min[0]) * (box.max[1] - box.min[1]);
+      return (overlapX * overlapY) / Math.min(area(first), area(second));
+    };
+    const sizeRatioOk = (first: TfeFeatureGroup, second: TfeFeatureGroup): boolean => {
+      const ratio = (a: number, b: number): boolean => a / b >= 0.4 && a / b <= 2.5;
+      return ratio(
+        first.bbox.max[0] - first.bbox.min[0],
+        second.bbox.max[0] - second.bbox.min[0],
+      ) && ratio(
+        first.bbox.max[1] - first.bbox.min[1],
+        second.bbox.max[1] - second.bbox.min[1],
+      );
+    };
+
+    // feature-flip-side: reflect the group across the drawing's
+    // horizontal centreline (boss below the plate -> above it).
+    // Groups touching the envelope are partial features (a step whose
+    // sides are body lines) and reflect into fragments, so they are
+    // skipped, as are reflections landing on another feature.
+    for (const group of featureGroups) {
+      if (Math.abs(group.center[1] - center[1]) < spanY * 0.08) continue;
+      if (group.kind === "rectangle"
+        && (group.bbox.min[1] <= correct.bounds.min[1] + 1
+          || group.bbox.max[1] >= correct.bounds.max[1] - 1)) continue;
+      const reflected: TfeFeatureGroup["bbox"] = {
+        min: [group.bbox.min[0], 2 * center[1] - group.bbox.max[1]],
+        max: [group.bbox.max[0], 2 * center[1] - group.bbox.min[1]],
+      };
+      if (featureGroups.some((other) => other !== group
+        && bboxOverlapRatio(reflected, other.bbox) > 0.35)) continue;
+      add(
+        "feature-flip-side",
+        withGroupTransformed(group, (segment) => ({
+          ...segment,
+          a: [segment.a[0], 2 * center[1] - segment.a[1]] as Vec2,
+          b: [segment.b[0], 2 * center[1] - segment.b[1]] as Vec2,
+        })),
+        null,
+      );
+    }
+
+    // feature-flip-side (horizontal variant): reflect across the
+    // vertical centreline (feature on the wrong left/right side).
+    for (const group of featureGroups) {
+      if (Math.abs(group.center[0] - center[0]) < spanX * 0.08) continue;
+      const reflected: TfeFeatureGroup["bbox"] = {
+        min: [2 * center[0] - group.bbox.max[0], group.bbox.min[1]],
+        max: [2 * center[0] - group.bbox.min[0], group.bbox.max[1]],
+      };
+      if (featureGroups.some((other) => other !== group
+        && bboxOverlapRatio(reflected, other.bbox) > 0.35)) continue;
+      add(
+        "feature-flip-side",
+        withGroupTransformed(group, (segment) => ({
+          ...segment,
+          a: [2 * center[0] - segment.a[0], segment.a[1]] as Vec2,
+          b: [2 * center[0] - segment.b[0], segment.b[1]] as Vec2,
+        })),
+        null,
+      );
+    }
+
+    // feature-duplicate (additive variant): a second copy of the
+    // feature mirrored to the opposite side — two bosses / two holes
+    // where the object has one. Logical line count rises by one
+    // group, within the ±1 contract.
+    for (const group of featureGroups) {
+      if (group.kind === "rectangle") continue;
+      const delta: Vec2 = [2 * (center[0] - group.center[0]), 0];
+      if (Math.abs(delta[0]) < 12) continue;
+      if (!insideBounds(group, delta)) continue;
+      const copiedBox: TfeFeatureGroup["bbox"] = {
+        min: [group.bbox.min[0] + delta[0], group.bbox.min[1]],
+        max: [group.bbox.max[0] + delta[0], group.bbox.max[1]],
+      };
+      if (featureGroups.some((other) =>
+        bboxOverlapRatio(copiedBox, other.bbox) > 0.2)) continue;
+      add(
+        "feature-duplicate",
+        [
+          ...segments,
+          ...group.segmentIndices.map((index) => {
+            const segment = segments[index]!;
+            return {
+              ...segment,
+              a: [segment.a[0] + delta[0], segment.a[1]] as Vec2,
+              b: [segment.b[0] + delta[0], segment.b[1]] as Vec2,
+            };
+          }),
+        ],
+        null,
+      );
+    }
+
+    // feature-kind-swap (extent variant, wall pairs): hole walls
+    // redrawn as boss walls protruding past the face, or boss walls
+    // extended as through-hole walls — status inverted and span
+    // extended with a cap, so correspondence also refutes it when
+    // feature-status evidence is ambiguous.
+    for (const group of featureGroups) {
+      if (group.kind !== "pair" || group.span === undefined) continue;
+      const vertical = group.orientation === "vertical";
+      const spanLength = group.span[1] - group.span[0];
+      const extension = spanLength * 0.4;
+      const boundMax = vertical ? correct.bounds.max[1] : correct.bounds.max[0];
+      const boundMin = vertical ? correct.bounds.min[1] : correct.bounds.min[0];
+      const extendHigh = group.span[1] + extension <= boundMax + TOL;
+      const extendLow = group.span[0] - extension >= boundMin - TOL;
+      if (!extendHigh && !extendLow) continue;
+      const direction = extendHigh ? 1 : -1;
+      const members = new Set(group.segmentIndices);
+      const transformed = segments.map((segment, index) => {
+        if (!members.has(index)) return segment;
+        const flipped = { ...segment, status: flipStatus(segment.status) };
+        const extendPoint = (point: Vec2): Vec2 => {
+          const coordinate = vertical ? point[1] : point[0];
+          const atEnd = direction === 1
+            ? Math.abs(coordinate - group.span![1]) <= 0.75
+            : Math.abs(coordinate - group.span![0]) <= 0.75;
+          if (!atEnd) return point;
+          return vertical
+            ? [point[0], point[1] + direction * extension] as Vec2
+            : [point[0] + direction * extension, point[1]] as Vec2;
+        };
+        return { ...flipped, a: extendPoint(segment.a), b: extendPoint(segment.b) };
+      });
+      const capCoordinate = direction === 1
+        ? group.span[1] + extension
+        : group.span[0] - extension;
+      const cap: TaggedSegment = vertical
+        ? {
+          a: [group.bbox.min[0], capCoordinate],
+          b: [group.bbox.max[0], capCoordinate],
+          status: flipStatus(group.status === "hidden" ? "hidden" : "visible"),
+        }
+        : {
+          a: [capCoordinate, group.bbox.min[1]],
+          b: [capCoordinate, group.bbox.max[1]],
+          status: flipStatus(group.status === "hidden" ? "hidden" : "visible"),
+        };
+      add("feature-kind-swap", [...transformed, cap], null);
+    }
+
+    // feature-swap + feature-duplicate over group pairs.
+    for (let first = 0; first < featureGroups.length; first += 1) {
+      for (let second = first + 1; second < featureGroups.length; second += 1) {
+        const groupA = featureGroups[first]!;
+        const groupB = featureGroups[second]!;
+        const deltaA: Vec2 = [
+          groupB.center[0] - groupA.center[0],
+          groupB.center[1] - groupA.center[1],
+        ];
+        const deltaB: Vec2 = [-deltaA[0], -deltaA[1]];
+        if (Math.hypot(deltaA[0], deltaA[1]) < 8) continue;
+        if (insideBounds(groupA, deltaA) && insideBounds(groupB, deltaB)) {
+          const membersA = new Set(groupA.segmentIndices);
+          const membersB = new Set(groupB.segmentIndices);
+          add(
+            "feature-swap",
+            segments.map((segment, index) => {
+              const delta = membersA.has(index) ? deltaA
+                : membersB.has(index) ? deltaB : null;
+              return delta === null ? segment : {
+                ...segment,
+                a: [segment.a[0] + delta[0], segment.a[1] + delta[1]] as Vec2,
+                b: [segment.b[0] + delta[0], segment.b[1] + delta[1]] as Vec2,
+              };
+            }),
+            null,
+          );
+        }
+        // Duplicate: redraw B in A's kind (shape + status copied to
+        // B's centre, B's own lines removed) and vice versa. Same-kind
+        // groups with equal status would reproduce the drawing and are
+        // filtered by fingerprint/separation in add().
+        for (const [source, target] of [[groupA, groupB], [groupB, groupA]] as const) {
+          // Copying a feature onto a much larger/smaller feature
+          // leaves stray fragments, not a coherent doubled feature.
+          if (!sizeRatioOk(source, target)) continue;
+          const delta: Vec2 = [
+            target.center[0] - source.center[0],
+            target.center[1] - source.center[1],
+          ];
+          if (!insideBounds(source, delta)) continue;
+          const targetMembers = new Set(target.segmentIndices);
+          const copied = source.segmentIndices.map((index) => {
+            const segment = segments[index]!;
+            return {
+              ...segment,
+              a: [segment.a[0] + delta[0], segment.a[1] + delta[1]] as Vec2,
+              b: [segment.b[0] + delta[0], segment.b[1] + delta[1]] as Vec2,
+            };
+          });
+          add(
+            "feature-duplicate",
+            [
+              ...segments.filter((_, index) => !targetMembers.has(index)),
+              ...copied,
+            ],
+            null,
+          );
+        }
+      }
     }
   }
 
@@ -550,12 +863,20 @@ export const tfeDistractorCandidates = (
   return candidates;
 };
 
+const SEMANTIC_MUTATIONS: ReadonlySet<TfeDistractorMutation> = new Set([
+  "feature-kind-swap",
+  "feature-swap",
+  "feature-duplicate",
+  "feature-flip-side",
+]);
+
 const admitAndSelectTfeDistractors = (
   correct: OrthographicView,
   context: TfeDistractorContext,
   candidates: readonly TfeDistractorCandidate[],
   spec: (typeof TFE_DIFFICULTY_SPECS)[TfeDifficultyBand],
   random: RandomSource,
+  band: TfeDifficultyBand,
 ): TfeDistractorResult => {
   // --- admission + constrained selection ---------------------------------
   const correctLineCount = tfeViewLineMetrics(correct).logicalTotal;
@@ -581,6 +902,10 @@ const admitAndSelectTfeDistractors = (
         // weights order candidates within each rank.
         score: -rank * 2
           + spec.mutationWeights[entry.mutation]
+          // Examine semantic/flip candidates early at the top bands so
+          // the admitted pool is not filled by mirror/dimension first.
+          + (band >= 3 && SEMANTIC_MUTATIONS.has(entry.mutation) ? 1.2 : 0)
+          + (band >= 3 && entry.mutation === "visibility-flip" ? 0.8 : 0)
           + random.float(0, 0.25),
       };
     })
@@ -645,6 +970,10 @@ const admitAndSelectTfeDistractors = (
             "add-edge": 1,
             "delete-edge": 1,
             "dimension-change": 2,
+            "feature-kind-swap": 1,
+            "feature-swap": 1,
+            "feature-duplicate": 1,
+            "feature-flip-side": 1,
           };
           const counts = new Map<string, number>();
           for (const { mutation } of set) {
@@ -670,7 +999,22 @@ const admitAndSelectTfeDistractors = (
             // pair must beat a diverse set on merit, not by repetition.
             weighted += spec.mutationWeights[entry.mutation] * (seen === 0 ? 1 : 0.45);
           }
-          const score = weighted + kinds.size * 0.55;
+          // Composition contract (re-audit §4.2): at band >= 3 a set
+          // containing semantic feature mutations and a visibility
+          // flip beats a move/mirror/dimension set on merit, keeping
+          // semantic share >= ~30% in cylinder questions and flip
+          // share >= ~10% at band 5 without hard quotas that could
+          // make selection infeasible.
+          const semanticCount = set.filter(({ mutation }) =>
+            SEMANTIC_MUTATIONS.has(mutation)).length;
+          const flipCount = set.filter(({ mutation }) =>
+            mutation === "visibility-flip").length;
+          const compositionBonus = band >= 4
+            ? semanticCount * 1.6 + flipCount * 1.3
+            : band === 3
+              ? semanticCount * 0.9 + flipCount * 0.7
+              : 0;
+          const score = weighted + kinds.size * 0.55 + compositionBonus;
           if (score > bestScore) {
             bestScore = score;
             best = set;
@@ -681,7 +1025,10 @@ const admitAndSelectTfeDistractors = (
     return best;
   };
 
-  admitMore(10, 20);
+  // Twelve mutation kinds now compete for the admitted pool; examine
+  // deeper so semantic/flip candidates are not starved by the first
+  // mirror/dimension candidates (re-audit §4.2 composition skew).
+  admitMore(12, 32);
   let selected = selectSet();
   if (selected === undefined) {
     admitMore(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY);

@@ -62,10 +62,10 @@
       "1": 1,
       "2": 2,
       "3": 4,
-      "4": 2,
-      "5": 1
+      "4": 1,
+      "5": 2
     },
-    "derivation": "10 cubes: column (0,0) height3, (1,0) height2, (2,0) height1, (0,1) height1, (1,1) height2, plus floating (2,1,1) side-anchored to (1,1,1) with empty space below. Bottom faces never painted (max 5). Hand count per cube (top+4 sides minus face neighbours): (0,0,0)=2,(0,0,1)=3,(0,0,2)=5,(1,0,0)=1,(1,0,1)=3,(2,0,0)=4,(0,1,0)=3,(1,1,0)=2,(1,1,1)=3,(2,1,1)=4. Tally: 0:0, 1:1, 2:2, 3:4, 4:2, 5:1; sum=10."
+    "derivation": "10 cubes: column (0,0) height3, (1,0) height2, (2,0) height1, (0,1) height1, (1,1) height2, plus floating (2,1,1) side-anchored to (1,1,1) with empty space below. Only the ground-resting bottom is unpainted; the floating cube's exposed underside IS painted (Research \u00a79.3, owner decision 2026-12-30; max 5). Hand count per cube: (0,0,0)=2,(0,0,1)=3,(0,0,2)=5,(1,0,0)=1,(1,0,1)=3,(2,0,0)=4,(0,1,0)=3,(1,1,0)=2,(1,1,1)=3,(2,1,1)=5 (top+3 sides+underside). Tally: 0:0, 1:1, 2:2, 3:4, 4:1, 5:2; sum=10."
   },
   "formCubeAdjacency": {
     "adjacentPairCount": 12,

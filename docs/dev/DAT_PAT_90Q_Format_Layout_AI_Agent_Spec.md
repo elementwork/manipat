@@ -1374,7 +1374,7 @@ Never make `0` the correct answer.
 every elevated cube is intentionally supported or intentionally allowed by explicit visible-floating-cube policy
 all cubes connected when grammar requires connectivity
 painted counts computed from adjacency
-bottom never painted
+only the ground-resting bottom is unpainted; a floating cube's exposed underside IS painted (owner decision 2026-12-30 per ADA instructions + DAT Bootcamp/eruditionprep); edge-only/corner-only contact is illegal
 correct count > 0
 answer set contains exactly one correct count
 isometric SVG is visually decipherable

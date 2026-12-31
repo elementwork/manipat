@@ -3,7 +3,13 @@ import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
-import { canonicalStringify, createRandomSource, type JsonValue, type PatQuestionType } from "@manipat/core";
+import {
+  canonicalStringify,
+  createRandomSource,
+  questionVersionProblem,
+  type JsonValue,
+  type PatQuestionType,
+} from "@manipat/core";
 import { createManifoldKernel } from "@manipat/geometry";
 import {
   ConfigurationError,
@@ -23,6 +29,7 @@ import {
   type AnyPatQuestion,
   type BatchConfig,
   type BatchResult,
+  type DedupMode,
   type DifficultyBand,
   type DifficultyMix,
   type DifficultyRequest,
@@ -30,7 +37,7 @@ import {
 } from "@manipat/question-bank";
 import { createVoxelInstancedRender } from "@manipat/renderer-three";
 
-const CLI_VERSION = "0.1.0";
+const CLI_VERSION = "0.2.0";
 const EXIT = { success: 0, arguments: 1, config: 2, runtime: 3, target: 4, validation: 5, output: 6, determinism: 7 } as const;
 const DIFFICULTY_NAMES: Readonly<Record<string, DifficultyBand>> = {
   beginner: 1, easy: 2, medium: 3, hard: 4, expert: 5,
@@ -92,6 +99,23 @@ const solutionMode = (value: string): ExamSolutionMode => {
   throw new CliError(`Invalid solution mode: ${value}; expected none, key, or full`, EXIT.arguments);
 };
 
+const dedupMode = (value: string): DedupMode => {
+  if (value === "near" || value === "exact" || value === "off") return value;
+  throw new CliError(`Invalid dedup mode: ${value}; expected near, exact, or off`, EXIT.arguments);
+};
+
+const nearThresholdScale = (value: string): number => {
+  const scale = Number(value);
+  if (!Number.isFinite(scale) || scale < 0 || scale > 1) {
+    throw new CliError(
+      `Invalid near threshold: ${value}; expected a number from 0 to 1 `
+        + "(1 = calibrated near-duplicate radius, 0 = exact-only)",
+      EXIT.arguments,
+    );
+  }
+  return scale;
+};
+
 const difficultyBand = (value: string): DifficultyBand => {
   const named = DIFFICULTY_NAMES[value.toLowerCase()];
   const numeric = Number(value);
@@ -145,6 +169,8 @@ interface ConfigFile {
   readonly includeExplanations?: boolean;
   readonly includeMeshes?: boolean;
   readonly offline?: boolean;
+  readonly dedup?: DedupMode;
+  readonly nearThresholdScale?: number;
 }
 
 const readConfig = async (filename: string | undefined): Promise<ConfigFile> => {
@@ -184,7 +210,23 @@ const progress = (result: BatchResult, quiet: boolean, json: boolean): void => {
       .join(", ");
     process.stdout.write(`Difficulty fallbacks: ${result.stats.difficultyFallbacks} (${transitions})\n`);
   }
+  if (result.stats.similarityBandFallbacks > 0) {
+    const byBand = Object.entries(result.stats.similarityBandFallbacksByDifficulty)
+      .map(([band, count]) => `d${band} x${count}`)
+      .join(", ");
+    process.stdout.write(
+      `Aperture similarity-band fallbacks: ${result.stats.similarityBandFallbacks} `
+      + `(${(result.stats.similarityBandFallbackRate * 100).toFixed(1)}% of accepted aperture; ${byBand})\n`,
+    );
+  }
   process.stdout.write(`\n${result.stats.accepted} questions accepted of ${result.stats.generated} generated candidates; ${result.stats.rejectedTotal} rejected (${result.stats.exactDuplicateRejected} exact duplicates, ${result.stats.nearDuplicateRejected} near duplicates, ${result.stats.validationRejected} validation, ${result.stats.groupRollbackRejected} group rollback); ${result.stats.failedAttempts}/${result.stats.attempts} attempts failed\n`);
+  if (result.stats.dedupMode !== "near" || result.stats.nearThresholdScale !== 1) {
+    process.stdout.write(
+      `Dedup: ${result.stats.dedupMode}`
+        + `${result.stats.dedupMode === "near" ? ` (near-threshold scale ${result.stats.nearThresholdScale})` : ""}`
+        + " — duplicate rejection was relaxed for this batch\n",
+    );
+  }
 };
 
 /**
@@ -289,12 +331,27 @@ const generateCommand = async (parsed: ParsedArguments): Promise<void> => {
       );
     }
   }
+  // Duplicate handling: default rejects exact + near duplicates. Large
+  // low-difficulty batches can saturate the unique-question space
+  // (Paper/Cube d1); --near-threshold shrinks the near radius and
+  // --dedup exact|off relaxes rejection further. Config-file values are
+  // validated by validateBatchConfig below.
+  const dedupFlag = flag(parsed, "dedup");
+  const dedup = dedupFlag === undefined
+    ? config.dedup
+    : dedupMode(dedupFlag);
+  const nearThresholdFlag = flag(parsed, "near-threshold");
+  const nearScale = nearThresholdFlag === undefined
+    ? config.nearThresholdScale
+    : nearThresholdScale(nearThresholdFlag);
   const batchConfig: BatchConfig = {
     seed,
     categories,
     difficulty,
     ...(Object.keys(categoryDifficulties).length === 0 ? {} : { categoryDifficulty: categoryDifficulties }),
     ...(existingQuestions.length === 0 ? {} : { existingQuestions }),
+    ...(dedup === undefined ? {} : { dedup }),
+    ...(nearScale === undefined ? {} : { nearThresholdScale: nearScale }),
   };
   // Same schema validation the batch engine applies, surfaced as a config
   // error before any generation work (covers config-file values the flag
@@ -387,8 +444,27 @@ const validateCommand = async (parsed: ParsedArguments): Promise<void> => {
     { id: question.id, ...await engine.validateAsync(question) }
   )));
   const passed = results.every((result) => result.passed);
-  process.stdout.write(`${canonicalStringify({ passed, questionCount: questions.length, results } as unknown as JsonValue)}\n`);
-  if (!passed) throw new CliError("Validation failed", EXIT.validation);
+  const legacyCount = questions.filter(
+    (question) => questionVersionProblem(question) !== null,
+  ).length;
+  process.stdout.write(`${canonicalStringify({
+    passed,
+    questionCount: questions.length,
+    ...(legacyCount === 0 ? {} : {
+      note: `${legacyCount} question(s) were generated by an older engine `
+        + "(engine-version check failed); stored questions must be "
+        + "regenerated with the current engine.",
+    }),
+    results,
+  } as unknown as JsonValue)}\n`);
+  if (!passed) {
+    throw new CliError(
+      legacyCount === 0
+        ? "Validation failed"
+        : "Validation failed: questions from an older engine must be regenerated",
+      EXIT.validation,
+    );
+  }
 };
 
 const escapeHtml = (value: string): string => value
@@ -508,6 +584,16 @@ generate [--solutions none|key|full]   (default: none)
   key   Answer key appended; canonical questions embedded (validatable).
   full  Answer key + explanations appended; canonical questions embedded.
         (--include-explanations is a legacy alias for --solutions full.)
+
+generate [--dedup near|exact|off] [--near-threshold <0..1>]
+  Duplicate handling (default: near). near rejects exact and
+  near-duplicate questions; exact admits near duplicates; off admits
+  repeats (duplicate ids are still rejected). --near-threshold scales
+  the near-duplicate radius (1 = calibrated default, 0 = exact-only)
+  and only applies with --dedup near. Relax these for large
+  low-difficulty batches (e.g. hundreds of Paper/Cube difficulty-1
+  questions) whose unique-question space saturates; mixing difficulty
+  bands (--difficulty 1-2) is usually the better first step.
 
 validate <path>   Full validation of a canonical exam HTML / JSONL / batch
                   directory. A stripped (--solutions none) exam gets only a

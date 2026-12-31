@@ -1,4 +1,4 @@
-import { EPS, type ValidationCheck, type Vec2 } from "@manipat/core";
+import { EPS, questionVersionCheck, type ValidationCheck, type Vec2 } from "@manipat/core";
 import {
   PAPER_DIFFICULTY_SPECS,
   paperDistanceBandSatisfied,
@@ -176,8 +176,8 @@ const metadataConsistent = (question: PaperFoldingQuestion): boolean => {
  * recorded components must match the folds/punches/choices, the final
  * hole count must sit in the band's target range, fold/punch counts must
  * be allowed at the band, and the distractor distances must satisfy the
- * band's distance quota. Questions generated before batch 5 carry no
- * difficultyComponents and keep the legacy diversity rule below.
+ * band's distance quota. Questions without difficultyComponents are
+ * legacy (pre-batch-5) and are rejected by the engine-version check.
  */
 const difficultyComponentsConsistent = (
   question: PaperFoldingQuestion,
@@ -263,6 +263,7 @@ export const validatePaperFoldingQuestion = (
     && question.prompt.stepSvgs.every((svg, step) =>
       svg === renderFoldStep(question.prompt.folds, question.prompt.punches, step));
   const checks = [
+    questionVersionCheck(question),
     check("fold-count", question.prompt.folds.length >= 1 && question.prompt.folds.length <= 3),
     check("fold-kinds", foldKindsWellFormed(question)),
     check("panel-count", question.prompt.stepSvgs.length === expectedPanelCount

@@ -252,7 +252,8 @@ describe("batch answer balancing and difficulty distribution", () => {
         const downgraded = index % 5 === 0;
         const question = {
           id: `stub-${index}`,
-          engineVersion: "0.1.0",
+          engineVersion: "0.2.0",
+          schemaVersion: 2,
           type: "angle",
           seed: request.seed,
           templateId: "stub",
@@ -302,4 +303,25 @@ describe("batch answer balancing and difficulty distribution", () => {
     expect(result.stats.acceptedByCategoryDifficulty["angle"]?.["3"])
       .toBe(result.stats.difficultyFallbacks);
   });
+});
+
+describe("aperture similarity-band fallback stats", () => {
+  it("counts soft similarity-band misses instead of hiding them", async () => {
+    const engine = await createPatEngine();
+    const result = await generateBatch(engine, {
+      seed: "similarity-stats",
+      categories: { aperture: 15 },
+      difficulty: 4,
+    });
+    const missed = result.questions.filter((question) => {
+      const components = question.metadata.difficultyComponents as
+        | { readonly similarityBandMet?: unknown }
+        | undefined;
+      return components?.similarityBandMet === false;
+    }).length;
+    expect(result.stats.similarityBandFallbacks).toBe(missed);
+    expect(Object.values(result.stats.similarityBandFallbacksByDifficulty)
+      .reduce((sum, count) => sum + count, 0)).toBe(missed);
+    expect(result.stats.similarityBandFallbackRate).toBeCloseTo(missed / 15, 10);
+  }, 120_000);
 });

@@ -34,10 +34,13 @@ export type TfeDifficultyBand = 1 | 2 | 3 | 4 | 5;
  *   and hidden-ratio targets, and mutation weights — not only in a
  *   segment-count threshold.
  * - `mutationWeights`: selection preference per distractor mutation.
- *   All eight mutations are produced across the bands; gross errors
+ *   All twelve mutations are produced across the bands; gross errors
  *   (wrong-projection, large dimension change) dominate band 1, while
- *   visibility flips, small line moves and small shortenings dominate
- *   band 5.
+ *   semantic feature mutations (hole<->boss kind swap, feature
+ *   position swap, duplicated feature kind, boss flipped to the other
+ *   side), visibility flips and small line moves dominate band 5, so
+ *   the composition cannot be learned as mostly move/mirror/dimension
+ *   line surgery (re-audit §4.2).
  */
 export interface TfeDifficultySpec {
   readonly perturbationPctRange: readonly [number, number];
@@ -73,6 +76,10 @@ export const TFE_DIFFICULTY_SPECS: Readonly<
       "dimension-change": 1.2,
       "add-edge": 1.1,
       "delete-edge": 1.1,
+      "feature-kind-swap": 0.5,
+      "feature-swap": 0.5,
+      "feature-duplicate": 0.5,
+      "feature-flip-side": 0.5,
     },
   },
   2: {
@@ -93,6 +100,10 @@ export const TFE_DIFFICULTY_SPECS: Readonly<
       "dimension-change": 1.1,
       "add-edge": 1,
       "delete-edge": 1,
+      "feature-kind-swap": 0.8,
+      "feature-swap": 0.8,
+      "feature-duplicate": 0.8,
+      "feature-flip-side": 0.8,
     },
   },
   3: {
@@ -113,6 +124,10 @@ export const TFE_DIFFICULTY_SPECS: Readonly<
       "dimension-change": 0.9,
       "add-edge": 1,
       "delete-edge": 1,
+      "feature-kind-swap": 1.4,
+      "feature-swap": 1.3,
+      "feature-duplicate": 1.3,
+      "feature-flip-side": 1.2,
     },
   },
   4: {
@@ -126,13 +141,17 @@ export const TFE_DIFFICULTY_SPECS: Readonly<
     featureCountWeights: [0, 1, 2, 3],
     mutationWeights: {
       "wrong-projection": 0.25,
-      "move-line": 1.3,
-      "shorten-line": 1.2,
-      "visibility-flip": 1.55,
-      "mirror-view": 0.85,
-      "dimension-change": 0.8,
+      "move-line": 1.15,
+      "shorten-line": 1.1,
+      "visibility-flip": 2.0,
+      "mirror-view": 0.7,
+      "dimension-change": 0.5,
       "add-edge": 0.95,
       "delete-edge": 0.95,
+      "feature-kind-swap": 1.9,
+      "feature-swap": 1.8,
+      "feature-duplicate": 1.8,
+      "feature-flip-side": 1.6,
     },
   },
   5: {
@@ -146,13 +165,17 @@ export const TFE_DIFFICULTY_SPECS: Readonly<
     featureCountWeights: [0, 1, 2, 3],
     mutationWeights: {
       "wrong-projection": 0.1,
-      "move-line": 1.5,
-      "shorten-line": 1.3,
-      "visibility-flip": 1.8,
-      "mirror-view": 0.9,
-      "dimension-change": 0.7,
+      "move-line": 1.2,
+      "shorten-line": 1.15,
+      "visibility-flip": 3.1,
+      "mirror-view": 0.7,
+      "dimension-change": 0.4,
       "add-edge": 0.9,
       "delete-edge": 0.9,
+      "feature-kind-swap": 2.7,
+      "feature-swap": 2.6,
+      "feature-duplicate": 2.6,
+      "feature-flip-side": 2.4,
     },
   },
 };
@@ -182,6 +205,10 @@ export interface TfeDifficultyComponents {
   readonly lineCountDiffs: readonly (number | null)[];
   readonly missingView: TfeViewName;
   readonly missingViewTargetMet: boolean;
+  /** Atomic hidden (dashed) lines across the two given views. */
+  readonly givenHiddenLineCount: number;
+  /** Band-1 deterministic redraws spent seeking a dashed given view. */
+  readonly givenHiddenRetryCount: number;
   readonly dimensionDistractorCount: number;
   readonly sizeFrequencyMax: number;
   readonly lineCountFrequencyMax: number;
