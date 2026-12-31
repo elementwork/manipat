@@ -397,6 +397,15 @@ The repository uses strict TypeScript, ESLint with zero-warning builds, determin
 
 Coverage includes high-volume generation tests for all six PAT categories, geometry/projection regressions, persistence/determinism, full CLI workflows, Three.js runtime behavior, Paper learning views, and portable-module packaging.
 
+Latest full retest (2026-12-30, engine 0.2.0 / schema 2): build and lint
+pass; **55 test files / 341 tests pass**; an independent sample of
+3,600 questions (six categories × bands 1/3/5 × 200) passed
+`validateAsync` with exactly one solver solution agreeing with the key in
+every case; three 90-question sets validated 90/90. Spot metrics from that
+sample: Angle choice-set identifiability and ray crossings 0/600, Cube
+count max 30 (cap 32), TFE band-5 semantic distractors 39.5% with
+given-view dashed lines present in 99.5% of band-5 questions.
+
 CI also generates:
 
 - a complete 90-question offline set with worker threads; and
