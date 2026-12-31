@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   MANIPAT_QUESTION_SCHEMA_VERSION,
@@ -35,6 +38,39 @@ describe("@manipat/runtime", () => {
     expect(generated.privateRecord.correctChoiceIndex).toBeGreaterThanOrEqual(0);
     expect(generated.privateRecord.correctChoiceIndex).toBeLessThan(4);
     expect(generated.privateRecord.solution.explanationHtml.length).toBeGreaterThan(0);
+  });
+
+  it("generates an Aperture question with the complete async validation", async () => {
+    const runtime = await createPatRuntime();
+    const generated = await runtime.generateQuestion({
+      type: "aperture",
+      seed: "runtime-aperture-async-validation",
+      difficulty: 3,
+    });
+
+    expect(generated.publicQuestion.category).toBe("aperture");
+    expect(generated.publicQuestion.choiceCount).toBeGreaterThan(0);
+    expect(generated.privateRecord.correctChoiceIndex).toBeGreaterThanOrEqual(0);
+    expect(generated.privateRecord.correctChoiceIndex).toBeLessThan(
+      generated.publicQuestion.choiceCount,
+    );
+  });
+
+  it("keeps every workspace package.json version aligned with the runtime version", () => {
+    const runtimeDir = dirname(fileURLToPath(import.meta.url));
+    const repoRoot = join(runtimeDir, "..");
+    const packageJsonPaths = [
+      join(repoRoot, "package.json"),
+      join(runtimeDir, "package.json"),
+      ...readdirSync(join(repoRoot, "packages"), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => join(repoRoot, "packages", entry.name, "package.json")),
+    ];
+
+    for (const path of packageJsonPaths) {
+      const pkg = JSON.parse(readFileSync(path, "utf8")) as { version?: string };
+      expect(pkg.version, path).toBe(MANIPAT_RUNTIME_VERSION);
+    }
   });
 
   it("reproduces a generated question from the trusted private record", async () => {

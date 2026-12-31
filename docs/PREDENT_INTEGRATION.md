@@ -46,7 +46,7 @@ const generated = await runtime.generateQuestion({
 });
 ```
 
-> **Known limitation (code, not docs — annotated, not fixed here):** `PatRuntime` currently validates each generated question with the synchronous `PatEngine.validate()`. For Aperture that validation is solver-incomplete and returns `status: "incomplete"` with `passed: false` for an otherwise-passing question (it cannot detect a zero-solution Aperture question; `validateAsync()` is the complete verdict). Because the runtime treats `passed: false` as rejection, `generateQuestion` / `generateCandidateGroup` / `generateBatch` / `regenerate` currently **throw for Aperture** instead of returning a question. Do not rely on runtime Aperture generation until the runtime switches to `validateAsync()`; the other five categories are unaffected. (This is also why the example above uses `angle`, not `aperture`.)
+`PatRuntime` validates each generated question with `PatEngine.validateAsync()` — the solver-complete verdict — so all six categories, including Aperture, generate through the runtime. (The synchronous `validate()` remains solver-incomplete for Aperture; see the contract note below.)
 
 Synchronous-validation contract for direct engine users: `validate()` returns `status: "incomplete"` + `passed: false` for solver-incomplete Aperture results — never a silent pass. Treat `incomplete` as not-validated and use `validateAsync()` (CLI `validate` and batch generation already do).
 
@@ -79,7 +79,7 @@ Current actual values:
 - `MANIPAT_QUESTION_SCHEMA_VERSION = 2` — persisted public/private question record schema.
 - Canonical `engineVersion = "0.2.0"` and `schemaVersion = 2` on every question.
 
-> **Known inconsistency:** `runtime/package.json` still declares `"version": "0.1.0"`, while `MANIPAT_RUNTIME_VERSION` and every `packages/*/package.json` are `0.2.0`. Trust the exported constants / `getEngineInfo()`, not the runtime package.json version, until that file is bumped.
+Every workspace `package.json` (root, `packages/*`, and `runtime/`) declares version `0.2.0`, aligned with `MANIPAT_RUNTIME_VERSION`; a runtime test asserts this alignment.
 
 Predent should persist all three relevant values with immutable question instances so historical attempts remain attributable after future upgrades.
 

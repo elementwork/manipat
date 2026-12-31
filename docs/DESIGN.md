@@ -180,7 +180,7 @@ dat:view:portable
 
 ## 3.7 `@manipat/runtime` (`runtime/`)
 
-The public programmatic API already exists; it is not future work. `runtime/src/index.ts` exports `createPatRuntime()` / `PatRuntime` (`generateQuestion`, `generateCandidateGroup`, `generateBatch`, `regenerate`, `getEngineInfo`), wrapping the question-bank engine and splitting each result into a browser-safe `PublicPatQuestion` and a server-only `PrivatePatQuestionRecord`. Current values: `MANIPAT_RUNTIME_VERSION = "0.2.0"`, `MANIPAT_QUESTION_SCHEMA_VERSION = 2`, engine `0.2.0`. See [`PREDENT_INTEGRATION.md`](PREDENT_INTEGRATION.md). Known inconsistency: `runtime/package.json` still declares version `0.1.0`.
+The public programmatic API already exists; it is not future work. `runtime/src/index.ts` exports `createPatRuntime()` / `PatRuntime` (`generateQuestion`, `generateCandidateGroup`, `generateBatch`, `regenerate`, `getEngineInfo`), wrapping the question-bank engine and splitting each result into a browser-safe `PublicPatQuestion` and a server-only `PrivatePatQuestionRecord`. Current values: `MANIPAT_RUNTIME_VERSION = "0.2.0"`, `MANIPAT_QUESTION_SCHEMA_VERSION = 2`, engine `0.2.0`. See [`PREDENT_INTEGRATION.md`](PREDENT_INTEGRATION.md).
 
 ---
 
@@ -640,7 +640,7 @@ Extend layer-order and reverse-reflection explanations while keeping scored diag
 
 ## P1 — Public programmatic API contract (runtime already exists)
 
-`runtime/` (`@manipat/runtime`, `createPatRuntime`) is the existing public API for application integration — see §3.7 and PREDENT_INTEGRATION.md. Remaining work is hardening its contract: version the supported surface (generation, batch, validation, persistence, solution rendering, runtime payload reconstruction), fix the `runtime/package.json` version (`0.1.0`) to match `MANIPAT_RUNTIME_VERSION` (`0.2.0`), and resolve the synchronous-validation limitation for Aperture (`status: "incomplete"`, `passed: false`; `validateAsync` is the complete verdict).
+`runtime/` (`@manipat/runtime`, `createPatRuntime`) is the existing public API for application integration — see §3.7 and PREDENT_INTEGRATION.md. Remaining work is hardening its contract: version the supported surface (generation, batch, validation, persistence, solution rendering, runtime payload reconstruction), the runtime validates via `validateAsync` (the solver-complete verdict), so Aperture generates through the runtime like every other category.
 
 ## P2 — Native PDF
 

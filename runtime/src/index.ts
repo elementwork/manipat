@@ -177,8 +177,10 @@ export class PatRuntime {
     };
   }
 
-  #prepare(question: AnyPatQuestion): GeneratedPatQuestion {
-    const validation = this.#engine.validate(question);
+  async #prepare(question: AnyPatQuestion): Promise<GeneratedPatQuestion> {
+    // Aperture needs the async solver-complete verdict; the synchronous
+    // validate() returns status "incomplete" / passed:false for Aperture.
+    const validation = await this.#engine.validateAsync(question);
     if (!validation.passed) {
       throw new Error(
         `ManipAT rejected generated ${question.type} question: ${validation.failures.join(", ")}`,
@@ -234,7 +236,7 @@ export class PatRuntime {
     maximumCount = 1,
   ): Promise<readonly GeneratedPatQuestion[]> {
     const questions = await this.#engine.generateCandidateGroup(request, maximumCount);
-    return questions.map((question) => this.#prepare(question));
+    return Promise.all(questions.map((question) => this.#prepare(question)));
   }
 
   public async generateBatch(
@@ -242,7 +244,7 @@ export class PatRuntime {
   ): Promise<readonly GeneratedPatQuestion[]> {
     const generated: GeneratedPatQuestion[] = [];
     for await (const question of this.#engine.generateBatch(request)) {
-      generated.push(this.#prepare(question));
+      generated.push(await this.#prepare(question));
     }
     return generated;
   }
