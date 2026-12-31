@@ -305,8 +305,8 @@ Batch generation rejects exact and near-duplicate questions by default, so a
 batch can only deliver as many questions as the requested category + band
 actually contains distinct questions. The lowest bands are small spaces:
 measured on the current generators, Paper difficulty 1 holds only about
-250 semantically distinct questions (a raw 300-seed sample contained 109
-distinct semantic keys), and Cube difficulty 1 is smaller still under
+250 semantically distinct questions (a raw 300-seed retest sample on
+2026-12-30 contained 100 distinct semantic keys), and Cube difficulty 1 is smaller still under
 near-duplicate matching (28/300 distinct). A request such as 300 Paper
 difficulty-1 questions therefore cannot be filled with unique questions;
 generation fails atomically (no partial file) with an error naming how many

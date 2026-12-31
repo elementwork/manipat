@@ -2,7 +2,7 @@
 
 > **Purpose:** durable handoff for a fresh AI coding session working on `elementwork/manipat`.
 >
-> **Snapshot baseline:** `main` after merged PR #9, commit `8d6f0b2117ddd344deeacb7933f31ced76b47369` (2026-08-19).
+> **Snapshot baseline:** `main` after merged PR #21, commit `ee08ced` (2026-12-30); full retest that day: 55 test files / 341 tests pass, 3,600 sampled questions solver-unique.
 >
 > This file is a project-orientation layer, not a substitute for reading current code. At the start of every new session, verify the current `main` HEAD and re-read the files listed under **Read First**. If this document disagrees with current code/tests, **current code and tests are authoritative**.
 
@@ -51,24 +51,17 @@ main
 Baseline represented by this handoff:
 
 ```text
-8d6f0b2117ddd344deeacb7933f31ced76b47369
+ee08ced (merge of PR #21, 2026-12-30)
 ```
 
-That commit is the merge of PR #9:
+That state includes, on top of the earlier viewer work (PR #9):
 
-```text
-add development and portable interactive viewer modes (#9)
-```
-
-PR #9 introduced/merged:
-
-- explicit development/debug and portable viewer modes;
-- portable **study exam** architecture;
-- printable solution modes `none | key | full`;
-- interactive Study Tools: Check Answer, Show Explanation, Interactive Hint;
-- one reusable all-in-one interactive viewer inside the portable study exam;
-- single-page print contract for the standard 90-question Answer Sheet;
-- refreshed `DESIGN.md` and `USER_GUIDE.md`.
+- the six audit-fix batches plus re-audit leftovers 1-7 (PRs #13-#21);
+- engine 0.2.0 / question schema 2, legacy artifacts rejected;
+- independent solvers/validators, semantic dedup, difficulty bands;
+- floating-cube underside painting and semantic TFE distractors;
+- full retest 2026-12-30: build/lint pass, 341/341 tests,
+  3,600 sampled questions validate with exactly one solver solution.
 
 **Important:** this SHA is a historical anchor only. Future agents must query current `main` before assuming it is still HEAD.
 
@@ -1313,7 +1306,7 @@ current code/tests
 → older broad docs/history
 ```
 
-Known current example: stale Paper `1.5×` reference in `INTERACTIVE_LEARNING.md`.
+No known stale example as of the 2026-12-30 full retest doc sweep.
 
 ---
 

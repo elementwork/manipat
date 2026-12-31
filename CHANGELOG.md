@@ -29,6 +29,13 @@ bumps and the canonical question schema becomes **2**
   4/4 single-parameter distractor sets at bands 4-5, and batch stats
   exposing aperture similarity-band fallback count/rate.
 
+- Full retest 2026-12-30 after the leftover series merged (PR #21):
+  build/lint pass, 55 test files / 341 tests pass, 3,600 sampled
+  questions (six categories × bands 1/3/5 × 200) all validate with
+  exactly one solver solution, three 90-question sets validate 90/90,
+  cross-batch dedup residual 0, and `--solutions none` output contains
+  no answer/seed/mutation data.
+
 ## 0.1.0
 
 Initial deterministic DAT PAT question generator (six categories).
