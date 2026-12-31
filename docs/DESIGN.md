@@ -194,7 +194,7 @@ TFE frames are explicit data rather than ad-hoc camera rotations.
 Front:
 
 ```text
-viewDirection = [0,-1,0]
+viewDirection = [0,1,0]   (camera on the -Y/front side, looking toward +Y/back)
 imageRight    = [1,0,0]
 imageUp       = [0,0,1]
 ```
@@ -563,7 +563,7 @@ Several implementation failures directly shaped current invariants:
 
 - **Raw triangulation is not engineering line art.** Logical topology and semantic/crease filtering are required.
 - **Exact visibility can be accelerated without approximation.** Projected broad-phase indexing was preferable to weakening ray tests.
-- **Sampling needs transition refinement.** Shared binary-refined visibility boundaries eliminated small visible/hidden gaps.
+- **Sampling needs transition refinement.** Shared binary-refined visibility boundaries eliminated small visible/hidden gaps. (Historical: batch 3 replaced subdivision sampling with exact visible intervals per logical edge; see AI_PROJECT_CONTEXT §16.2.)
 - **Distractors should model coherent misconceptions.** Arbitrary local TFE line surgery produced invalid-looking drawings.
 - **Paper visual layers matter.** Convex-hull rendering erased fold grammar even when the mathematical state was correct.
 - **Painter depth and face winding cannot be assumed.** Form Development needed outward-normal reconstruction and correct `[1,1,1]` depth.

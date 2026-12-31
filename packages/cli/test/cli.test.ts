@@ -106,4 +106,41 @@ describe("offline CLI", () => {
     expect(html).toContain('&quot; onerror=&quot;alert(1)');
     expect(html).not.toContain('alt="../evil" onerror="alert(1)');
   });
+
+  it("rejects invalid dedup flags and reports relaxed dedup in progress stats", async () => {
+    const run = (args: string[]) => execFileAsync(process.execPath, [cli, ...args]).then(
+      (result) => ({ code: 0, stdout: result.stdout, stderr: "" }),
+      (error: unknown) => error as { code?: number; stdout?: string; stderr?: string },
+    );
+    for (const args of [
+      ["generate", "category", "paper", "--dedup", "fuzzy"],
+      ["generate", "category", "paper", "--near-threshold", "1.5"],
+      ["generate", "category", "paper", "--near-threshold", "-0.5"],
+      ["generate", "category", "paper", "--near-threshold", "abc"],
+      ["generate", "category", "paper", "--dedup", "exact", "--near-threshold", "0.5"],
+    ]) {
+      const failure = await run(args);
+      expect(failure.code, args.join(" ")).not.toBe(0);
+      expect(failure.stderr ?? "", args.join(" ")).toMatch(/dedup|near/i);
+    }
+
+    const directory = await mkdtemp(path.join(tmpdir(), "manipat-cli-dedup-"));
+    const relaxed = await run([
+      "generate", "category", "paper", "--count", "3", "--difficulty", "1",
+      "--seed", "cli-dedup", "--offline", "--dedup", "off",
+      "--json-progress", "--output", path.join(directory, "off.html"),
+    ]);
+    expect(relaxed.code).toBe(0);
+    expect(JSON.parse((relaxed.stdout ?? "{}").split("\n")[0] ?? "{}")).toMatchObject({
+      accepted: 3, dedupMode: "off", nearThresholdScale: 1,
+    });
+
+    const scaled = await run([
+      "generate", "category", "paper", "--count", "3", "--difficulty", "1",
+      "--seed", "cli-dedup", "--offline", "--near-threshold", "0.25",
+      "--output", path.join(directory, "scaled.html"),
+    ]);
+    expect(scaled.code).toBe(0);
+    expect(scaled.stdout).toContain("Dedup: near (near-threshold scale 0.25)");
+  }, 60_000);
 });

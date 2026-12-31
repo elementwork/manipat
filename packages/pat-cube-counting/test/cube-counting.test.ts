@@ -38,7 +38,8 @@ const questionFor = (
   const structure = new VoxelStructure(cubes);
   return {
     id: "test-question",
-    engineVersion: "0.1.0",
+    engineVersion: "0.2.0",
+    schemaVersion: 2,
     type: "cube-counting",
     seed: "test",
     templateId: "test",
@@ -49,7 +50,7 @@ const questionFor = (
         cubes: structure.coordinates(),
         svg: renderVoxelStructure(structure),
         fingerprint: "test",
-        paintingConvention: "exposed-except-bottom",
+        paintingConvention: "exposed-except-ground-bottom",
         floatingCount: structure.floatingCount,
       },
       targetPaintedFaces,
@@ -94,28 +95,42 @@ const questionFor = (
 };
 
 describe("cube counting", () => {
-  it("never paints any bottom face: grounded, stacked, or floating (Research §9.3)", () => {
+  it("paints a floating underside; only the ground-resting bottom is unpainted (§9.3)", () => {
     const single = new VoxelStructure([{ x: 0, y: 0, z: 0 }]);
+    // Ground-resting bottom unpainted: top + 4 sides.
     expect(single.exposedFaceCount(0, 0, 0)).toBe(5);
     single.add(0, 0, 1);
     expect(single.exposedFaceCount(0, 0, 0)).toBe(4);
     expect(single.exposedFaceCount(0, 0, 1)).toBe(5);
-    // Floating cube beside the tower top: its underside is exposed to
-    // the air but still never painted, so it has 4 painted faces
-    // (top, +x, +y, -y), not 5. The old resting-bottom-only rule
-    // counted the floating underside and got this wrong.
+    // Floating cube beside the tower top: its exposed underside IS
+    // painted (owner decision 2026-12-30 per ADA "except for the
+    // bottom on which it is resting" + DAT Bootcamp/eruditionprep),
+    // so top + 3 sides + underside = 5, not 4.
     single.add(1, 0, 1);
     expect(single.isFloating(1, 0, 1)).toBe(true);
-    expect(single.exposedFaceCount(1, 0, 1)).toBe(4);
+    expect(single.exposedFaceCount(1, 0, 1)).toBe(5);
+    // Figure A from the decision discussion: 3-layer column plus a
+    // side-anchored floating cube at the top layer.
+    const figureA = new VoxelStructure([
+      { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: 2 },
+      { x: 1, y: 0, z: 2 },
+    ]);
+    expect(figureA.isFloating(1, 0, 2)).toBe(true);
+    expect(figureA.exposedFaceCount(1, 0, 2)).toBe(5);
+    // Column cubes each have 4 (z=0: 4 sides; z=1: 4 sides; z=2:
+    // top + 3 sides), the floating cube has 5.
+    expect(solveCubeStructure(figureA).counts)
+      .toEqual({ 0: 0, 1: 0, 2: 0, 3: 0, 4: 3, 5: 1 });
   });
 
   it("tallies a floating chain with edge/corner contact exactly", () => {
     // Ground row (0..2, 1, 0), tower (0,0,0-1), floating arm
     // (1,0,1)-(2,0,1). The arm tip (2,0,1) additionally touches
     // (2,1,0) along an edge and (1,1,0) at a corner; diagonal contact
-    // hides no face and its exposed bottom is never painted.
-    // Hand tally: 3 painted x4 {(0,0,0),(1,0,1),(0,1,0),(1,1,0)},
-    // 4 painted x3 {(0,0,1),(2,0,1),(2,1,0)}.
+    // hides no face, and both arm cubes' exposed undersides are
+    // painted (§9.3).
+    // Hand tally: 3 painted x3 {(0,0,0),(0,1,0),(1,1,0)},
+    // 4 painted x3 {(0,0,1),(1,0,1),(2,1,0)}, 5 painted x1 {(2,0,1)}.
     const structure = new VoxelStructure([
       { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 },
       { x: 1, y: 0, z: 1 }, { x: 2, y: 0, z: 1 },
@@ -125,9 +140,9 @@ describe("cube counting", () => {
       { x: 1, y: 0, z: 1 }, { x: 2, y: 0, z: 1 },
     ]);
     expect(structure.diagonalContacts(2, 0, 1)).toEqual({ edge: 1, corner: 1 });
-    expect(structure.exposedFaceCount(2, 0, 1)).toBe(4);
+    expect(structure.exposedFaceCount(2, 0, 1)).toBe(5);
     const solution = solveCubeStructure(structure);
-    expect(solution.counts).toEqual({ 0: 0, 1: 0, 2: 0, 3: 4, 4: 3, 5: 0 });
+    expect(solution.counts).toEqual({ 0: 0, 1: 0, 2: 0, 3: 3, 4: 3, 5: 1 });
     expect(Object.values(solution.counts).reduce((sum, count) => sum + count, 0))
       .toBe(structure.size);
   });
@@ -146,6 +161,21 @@ describe("cube counting", () => {
     );
     expect(validation.checks.find(({ id }) => id === "connected")?.passed).toBe(false);
     expect(validation.checks.find(({ id }) => id === "supported")?.passed).toBe(false);
+
+    // (1,1,2) touches the tower top (0,0,1) only at one corner point:
+    // likewise not a cemented connection (owner decision 2026-12-30:
+    // edge-only and corner-only contact are both illegal).
+    const cornerOnly: readonly CubeCoordinate[] = [
+      { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }, { x: 1, y: 1, z: 2 },
+    ];
+    const cornerStructure = new VoxelStructure(cornerOnly);
+    expect(cornerStructure.isConnected()).toBe(false);
+    expect(cornerStructure.unsupportedCubes()).toEqual([{ x: 1, y: 1, z: 2 }]);
+    const cornerValidation = validateCubeCountingQuestion(
+      questionFor(cornerOnly, 5, [1, 3, 4, 5, 6], 3),
+    );
+    expect(cornerValidation.checks.find(({ id }) => id === "connected")?.passed).toBe(false);
+    expect(cornerValidation.checks.find(({ id }) => id === "supported")?.passed).toBe(false);
 
     const hanging = new VoxelStructure([{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 2 }]);
     expect(hanging.isSupported()).toBe(false);
@@ -361,7 +391,17 @@ describe("cube counting", () => {
     let medianIsAnswer = 0;
     for (let index = 0; index < 1_000; index += 1) {
       const questions = generateCubeCountingSet(`cubes-${index}`, ((index % 5) + 1) as 1 | 2 | 3 | 4 | 5);
-      expect(questions).toHaveLength(3);
+      // One figure carries up to four questions (re-audit §9); a
+      // downgrade to three must be recorded, never silent.
+      expect(questions.length).toBeGreaterThanOrEqual(3);
+      expect(questions.length).toBeLessThanOrEqual(4);
+      expect(questions[0]!.metadata.sharedFigureActualQuestionCount)
+        .toBe(questions.length);
+      if (questions.length < 4) {
+        expect(typeof questions[0]!.metadata.sharedFigureDowngradeReason).toBe("string");
+      }
+      expect(new Set(questions.map(({ prompt }) => prompt.targetPaintedFaces)).size)
+        .toBe(questions.length);
       expect(new Set(questions.map(({ prompt }) => prompt.figure.id)).size).toBe(1);
       const first = questions[0]!;
       const band = ((index % 5) + 1) as 1 | 2 | 3 | 4 | 5;
@@ -516,4 +556,34 @@ describe("cube counting", () => {
       ({ id }) => id === "difficulty-components-consistent",
     )?.passed).toBe(false);
   });
+});
+
+describe("shared-figure question count (re-audit §9)", () => {
+  it("carries four questions on one figure with distinct non-zero targets", () => {
+    const questions = generateCubeCountingSet("four-per-figure", 3, 4);
+    expect(questions).toHaveLength(4);
+    expect(new Set(questions.map(({ prompt }) => prompt.figure.id)).size).toBe(1);
+    expect(new Set(questions.map(({ prompt }) => prompt.targetPaintedFaces)).size).toBe(4);
+    for (const question of questions) {
+      expect(validateCubeCountingQuestion(question).passed).toBe(true);
+      expect(question.choices[question.correctChoiceIndex]).toBeGreaterThan(0);
+      expect(question.metadata.sharedFigureQuestionCount).toBe(4);
+      expect(question.metadata.sharedFigureActualQuestionCount).toBe(4);
+      expect(question.metadata.sharedFigureDowngradeReason).toBeNull();
+    }
+  });
+
+  it("downgrades with a recorded reason when the tally lacks categories", () => {
+    // Band-1 figures are too small to offer five non-zero categories.
+    const questions = generateCubeCountingSet("downgrade-five", 1, 5);
+    expect(questions.length).toBeLessThan(5);
+    expect(questions.length).toBeGreaterThanOrEqual(3);
+    expect(questions[0]!.metadata.sharedFigureQuestionCount).toBe(5);
+    expect(questions[0]!.metadata.sharedFigureActualQuestionCount)
+      .toBe(questions.length);
+    expect(typeof questions[0]!.metadata.sharedFigureDowngradeReason).toBe("string");
+    for (const question of questions) {
+      expect(validateCubeCountingQuestion(question).passed).toBe(true);
+    }
+  }, 60_000);
 });

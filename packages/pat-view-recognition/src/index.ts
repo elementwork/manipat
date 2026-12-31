@@ -1,4 +1,5 @@
 export * from "./difficulty.js";
+export * from "./features.js";
 export * from "./distractors.js";
 export * from "./generator.js";
 export * from "./render.js";

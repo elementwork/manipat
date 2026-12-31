@@ -39,8 +39,9 @@ export type ApertureDifficultyBand = 1 | 2 | 3 | 4 | 5;
  *   rise with band; band 1 mostly uses standard entry directions.
  * - `minSingleParameterDistractors` / `maxSingleParameterDistractors`:
  *   floor and ceiling on single-parameter proportion near misses among
- *   the four distractors. Band 5 is dominated by them (2-3 of 4) but
- *   always keeps at least one semantic error; band 1 uses visibly
+ *   the four distractors. Bands 4-5 may use all four (re-audit §9
+ *   literal 4/4, matching eruditionprep's all-single-parameter
+ *   distractor sets) with a floor of two; band 1 uses visibly
  *   different semantic errors with at most one proportion miss.
  * - `kindWeights`: selection preference per distractor family.
  *   Wrong-projection and non-principal silhouettes (grossly different
@@ -128,7 +129,7 @@ export const APERTURE_DIFFICULTY_SPECS: Readonly<
     inversionRate: 0.45,
     pictorialInvertedRate: 0.33,
     minSingleParameterDistractors: 2,
-    maxSingleParameterDistractors: 3,
+    maxSingleParameterDistractors: 4,
     kindWeights: {
       "protrusion-added": 0.8,
       "protrusion-removed": 0.9,
@@ -147,7 +148,7 @@ export const APERTURE_DIFFICULTY_SPECS: Readonly<
     inversionRate: 0.5,
     pictorialInvertedRate: 0.4,
     minSingleParameterDistractors: 2,
-    maxSingleParameterDistractors: 3,
+    maxSingleParameterDistractors: 4,
     kindWeights: {
       "protrusion-added": 0.7,
       "protrusion-removed": 0.9,

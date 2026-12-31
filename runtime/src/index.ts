@@ -11,8 +11,9 @@ import {
   type QuestionAsset,
 } from "../../packages/question-bank/dist/index.js";
 
-export const MANIPAT_RUNTIME_VERSION = "0.1.0" as const;
-export const MANIPAT_QUESTION_SCHEMA_VERSION = 1 as const;
+export const MANIPAT_RUNTIME_VERSION = "0.2.0" as const;
+// Aligned with QUESTION_SCHEMA_VERSION in @manipat/core (schema 2).
+export const MANIPAT_QUESTION_SCHEMA_VERSION = 2 as const;
 
 export interface PublicPatAsset {
   readonly kind: "prompt-svg";

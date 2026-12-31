@@ -7,11 +7,14 @@ export interface CubeCountingFigure {
   readonly svg: string;
   readonly fingerprint: string;
   /**
-   * Research §9.3: every exposed face is painted except the bottom face
-   * of any cube, which is never painted — grounded, stacked, or the
-   * exposed underside of a floating cube alike.
+   * Research §9.3 (owner decision 2026-12-30): every exposed face is
+   * painted except the ground-resting bottom. A floating cube's
+   * exposed underside is painted. The previous value
+   * "exposed-except-bottom" denoted the superseded blanket rule;
+   * persisted questions carrying it fail validation and must be
+   * regenerated.
    */
-  readonly paintingConvention: "exposed-except-bottom";
+  readonly paintingConvention: "exposed-except-ground-bottom";
   /** Cubes with nothing beneath them, held by a side face (Research §9.2). */
   readonly floatingCount: number;
 }

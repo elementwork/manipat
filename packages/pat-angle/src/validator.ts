@@ -1,4 +1,4 @@
-import type { ValidationCheck, Vec2 } from "@manipat/core";
+import { questionVersionCheck, type ValidationCheck, type Vec2 } from "@manipat/core";
 import {
   ANGLE_DIFFICULTY_SPECS,
   angleStratumForMean,
@@ -113,6 +113,7 @@ export const validateAngleQuestion = (question: AngleQuestion): AngleValidationR
     && components.angleStratum === stratum
     && components.downgradedFrom === null;
   const checks = [
+    questionVersionCheck(question),
     check("four-items", items.length === 4),
     check("four-choices", question.choices.length === 4),
     check("item-ids", isPermutationOf(itemIds, [1, 2, 3, 4])),

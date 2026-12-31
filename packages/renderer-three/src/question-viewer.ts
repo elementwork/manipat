@@ -79,6 +79,9 @@ class MeshQuestionRuntimeViewer implements QuestionRuntimeViewer {
     this.payload = payload;
     this.#preview = createLearningPictorialPreview(deserializeCanonicalMesh(payload.mesh), {
       paddingFactor: 1.35,
+      ...(payload.pictorialPresentation === undefined
+        ? {}
+        : { pictorialPresentation: payload.pictorialPresentation }),
     });
     this.#highlightTriangles = highlightTrianglesForFeatures(payload);
     this.runtime = createInteractiveRuntimeViewer(container, this.#preview.scene, this.#preview.camera, options);

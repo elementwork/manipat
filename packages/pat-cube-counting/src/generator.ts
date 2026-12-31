@@ -1,9 +1,13 @@
 import {
   canonicalStringify,
+  ENGINE_VERSION,
+  QUESTION_SCHEMA_VERSION,
   createRandomSource,
   fingerprint64,
   type JsonValue,
   type RandomSource,
+  deriveDifficultyScore,
+  difficultyRamp,
 } from "@manipat/core";
 import { passesAblation } from "./ablation.js";
 import {
@@ -457,7 +461,7 @@ const figureFromStructure = (structure: VoxelStructure): CubeCountingFigure => {
     cubes,
     svg: renderVoxelStructure(structure),
     fingerprint,
-    paintingConvention: "exposed-except-bottom",
+    paintingConvention: "exposed-except-ground-bottom",
     floatingCount: structure.floatingCount,
   };
 };
@@ -471,9 +475,10 @@ export const generateCubeCountingFigure = (
  * Distractor counts drawn from examinee error models instead of the old
  * deterministic {c-2..c+2} window (whose median was always the answer):
  *  - the count of another painted-face category (tally slip / wrong row);
- *  - counting an exposed bottom face as painted (bottom-face miscount:
- *    the ground-resting bottom or a floating cube's underside; this
- *    only models the error — Research §9.3 never paints any bottom);
+ *  - bottom-face miscounts in both directions (Research §9.3: only
+ *    the ground-resting bottom is unpainted, a floating cube's
+ *    exposed underside IS painted): counting the ground-resting
+ *    bottom as painted, or omitting a floating underside;
  *  - counting only camera-visible faces per cube;
  *  - omitting cubes with no visible face, omitting the ground layer
  *    (missed hidden cubes), or omitting the floating cubes;
@@ -511,7 +516,8 @@ const answerChoices = (
   }
 
   const visibleCubeKeys = visibleVoxelCubeKeys(structure);
-  let bottomMiscount = 0;
+  let groundBottomMiscount = 0;
+  let undersideOmission = 0;
   let visibleFacesOnly = 0;
   let omitInvisible = 0;
   let omitGroundLayer = 0;
@@ -519,10 +525,14 @@ const answerChoices = (
   const matchingColumns = new Set<string>();
   for (const cube of structure.coordinates()) {
     const painted = structure.exposedFaceCount(cube.x, cube.y, cube.z);
-    // Exposed bottom = grounded cube or floating underside. A cube
-    // resting on another cube has no exposed bottom to miscount.
-    if (painted + (structure.has(cube.x, cube.y, cube.z - 1) ? 0 : 1) === target) {
-      bottomMiscount += 1;
+    // Error model A: paint the ground-resting bottom (z = 0) too.
+    if (cube.z === 0 && painted + 1 === target) groundBottomMiscount += 1;
+    // Error model B: omit a floating cube's exposed underside, which
+    // is painted under the §9.3 rule. A cube resting on another cube
+    // has no exposed underside to omit.
+    if (cube.z > 0 && !structure.has(cube.x, cube.y, cube.z - 1)
+      && painted - 1 === target) {
+      undersideOmission += 1;
     }
     const cameraFaces = (structure.has(cube.x, cube.y, cube.z + 1) ? 0 : 1)
       + (structure.has(cube.x + 1, cube.y, cube.z) ? 0 : 1)
@@ -535,7 +545,8 @@ const answerChoices = (
       if (!structure.isFloating(cube.x, cube.y, cube.z)) omitFloating += 1;
     }
   }
-  addCandidate(bottomMiscount, 0);
+  addCandidate(groundBottomMiscount, 0);
+  addCandidate(undersideOmission, 0);
   addCandidate(visibleFacesOnly, 0);
   addCandidate(omitInvisible, 0);
   addCandidate(omitGroundLayer, 0);
@@ -627,13 +638,37 @@ const sampleTargets = (
 export const generateCubeCountingSet = (
   seed: string,
   difficulty: CubeDifficultyBand = 3,
-  questionCount = 3,
+  questionCount = 4,
 ): readonly CubeCountingQuestion[] => {
+  if (!Number.isInteger(questionCount) || questionCount < 1 || questionCount > 5) {
+    throw new RangeError(`Cube questionCount must be an integer from 1 to 5, got ${questionCount}`);
+  }
   const spec = CUBE_DIFFICULTY_SPECS[difficulty];
-  const { structure, solution, eligible, attempts, floatingTarget, metrics } =
-    acceptedStructure(seed, difficulty, questionCount);
+  // One figure carries up to four questions (re-audit §9 literal; real
+  // DAT asks several questions per figure). If no structure inside the
+  // band contract offers that many non-zero painted-face categories,
+  // step down (4 -> 3) and record why instead of forcing a figure
+  // outside the band or asking a zero-count category (0 is never an
+  // answer). `sharedFigureQuestionCount` stays the *requested* count
+  // so regeneration replays the same fallback deterministically.
+  let accepted: ReturnType<typeof acceptedStructure> | undefined;
+  let actualQuestionCount = questionCount;
+  let downgradeReason: string | null = null;
+  for (let count = questionCount; count >= Math.min(questionCount, 3); count -= 1) {
+    try {
+      accepted = acceptedStructure(seed, difficulty, count);
+      actualQuestionCount = count;
+      break;
+    } catch (error) {
+      if (count === Math.min(questionCount, 3)) throw error;
+      downgradeReason = `band-${difficulty} structure offered fewer than ${count} `
+        + "non-zero painted-face categories inside the difficulty contract";
+    }
+  }
+  if (accepted === undefined) throw new Error("Cube generator returned no structure");
+  const { structure, solution, eligible, attempts, floatingTarget, metrics } = accepted;
   const figure = figureFromStructure(structure);
-  return sampleTargets(seed, spec, eligible, questionCount).map((target) => {
+  return sampleTargets(seed, spec, eligible, actualQuestionCount).map((target) => {
     const correct = solution.counts[target] ?? 0;
     const choices = answerChoices(
       createRandomSource(seed).fork(`choices-${target}`),
@@ -662,7 +697,8 @@ export const generateCubeCountingSet = (
     };
     const base: CubeCountingQuestion = {
       id: `${figure.id}-faces-${target}-${fingerprint64(`${seed}:${difficulty}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
-      engineVersion: "0.1.0",
+      engineVersion: ENGINE_VERSION,
+    schemaVersion: QUESTION_SCHEMA_VERSION,
       type: "cube-counting",
       seed,
       templateId: "structural-difficulty-v5",
@@ -677,8 +713,15 @@ export const generateCubeCountingSet = (
         count: correct,
       },
       difficulty: {
-        raw: difficulty * 10 + structure.size / 5,
-        normalized: difficulty / 5,
+        // Score derived from measured structure components (32-cube cap),
+        // not the band label (re-audit P2-15).
+        ...deriveDifficultyScore([
+          { value: difficultyRamp(metrics.cubeCount, 4, 32), weight: 2 },
+          { value: difficultyRamp(metrics.floatingCount, 0, 3) },
+          { value: difficultyRamp(metrics.hiddenEssentialCount, 0, 8) },
+          { value: difficultyRamp(metrics.depthLayers, 1, 5) },
+          { value: metrics.footprintDensity },
+        ]),
         band: difficulty,
         components: {
           cubeCount: metrics.cubeCount,
@@ -694,6 +737,8 @@ export const generateCubeCountingSet = (
       fingerprints: { figure: figure.fingerprint },
       metadata: {
         sharedFigureQuestionCount: questionCount,
+        sharedFigureActualQuestionCount: actualQuestionCount,
+        sharedFigureDowngradeReason: downgradeReason,
         footprintColumns: metrics.columnCount,
         footprintBoundingArea: metrics.boundingArea,
         footprintDensity: metrics.footprintDensity,

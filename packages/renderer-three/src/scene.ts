@@ -21,7 +21,11 @@ import {
   type ColorRepresentation,
   type OrthographicCamera,
 } from "three";
-import { createIsometricOrthographicCamera } from "./cameras.js";
+import {
+  createIsometricOrthographicCamera,
+  createPictorialCamera,
+  type PictorialPresentation,
+} from "./cameras.js";
 import {
   createDepthOccluderMaterial,
   createExamEdgeMaterial,
@@ -34,6 +38,8 @@ import { manifoldMeshToBufferGeometry } from "./mesh-adapter.js";
 
 export interface PictorialPreviewOptions extends ExamMaterialOptions {
   readonly background?: ColorRepresentation;
+  /** Printed pictorial pose (spin + inversion) for the initial camera. */
+  readonly pictorialPresentation?: PictorialPresentation;
   readonly edgeThresholdDegrees?: number;
   readonly paddingFactor?: number;
 }
@@ -301,12 +307,15 @@ class ThreePictorialPreview implements PictorialPreview {
     const radius = framingRadius(mesh);
     const paddingFactor = options.paddingFactor ?? 1.25;
     const distance = Math.max(radius * 4, 200);
-    this.camera = createIsometricOrthographicCamera({
+    const cameraOptions = {
       viewSize: radius * 2 * paddingFactor,
       distance,
       near: Math.max(0.1, distance - radius * 2),
       far: distance + radius * 2,
-    });
+    };
+    this.camera = options.pictorialPresentation === undefined
+      ? createIsometricOrthographicCamera(cameraOptions)
+      : createPictorialCamera(options.pictorialPresentation, cameraOptions);
     this.scene = new Scene();
     if (options.background !== undefined) this.scene.background = new Color(options.background);
     this.object = new Group();

@@ -270,7 +270,7 @@ describe("TFE curved/slanted vocabulary oracle", () => {
       .toContain("segment-correspondence");
   });
 
-  it("never emits a status-flipped curved drawing as a distractor", async () => {
+  it("refutes a status-flipped curved drawing by feature-status", async () => {
     const kernel = await createManifoldKernel();
     using solid = diagonalComposite(kernel);
     const views = viewsOf(kernel, solid);
@@ -278,23 +278,31 @@ describe("TFE curved/slanted vocabulary oracle", () => {
       { name: "front" as const, view: views.front },
       { name: "end" as const, view: views.end },
     ];
-    // Hole circle redrawn dashed (as if it were the under-plate boss):
-    // correspondence ignores line status for curved drawings, so this is
-    // exactly the candidate admission must reject rather than emit.
+    // Hole circle redrawn dashed (as if it were the under-plate boss).
+    // Correspondence ignores line status for curved drawings, so this
+    // used to be unrefutable and admission filtered it out; the
+    // feature-status check (re-audit leftover 2) now proves it
+    // inconsistent from both given views' wall-pair evidence, so it
+    // may be emitted as a feature-kind-swap distractor.
     const holeCircle = circleSegments(views.top.visible, [-20, 14], 9);
     const statusSwapped = canonicalizeOrthographicView(
       views.top.frame,
       views.top.visible.filter((segment) => !holeCircle.includes(segment)),
       [...views.top.hidden, ...holeCircle],
     );
-    const { distractors, admission } = generateTfeDistractorsWithStats(
+    const swappedAnalysis = analyzeTfeChoice(givenViews, "top", {
+      name: "top",
+      view: statusSwapped,
+    });
+    expect(swappedAnalysis.consistent).toBe(false);
+    expect(swappedAnalysis.inconsistencies.map(({ kind }) => kind))
+      .toContain("feature-status");
+    const { distractors } = generateTfeDistractorsWithStats(
       views.top,
       { givenViews, missingView: "top" },
     );
-    expect(admission.candidatesRejectedConsistent).toBeGreaterThanOrEqual(1);
     expect(distractors).toHaveLength(3);
     for (const distractor of distractors) {
-      expect(distractor.view.fingerprint).not.toBe(statusSwapped.fingerprint);
       const analysis = analyzeTfeChoice(givenViews, "top", {
         name: "top",
         view: distractor.view,

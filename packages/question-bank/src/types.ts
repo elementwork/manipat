@@ -31,9 +31,21 @@ export interface GenerateRequest {
 }
 
 export interface UnifiedValidationResult {
+  /**
+   * True only when validation ran to completion and every check passed.
+   * An incomplete validation (see `status`) is never `passed`.
+   */
   readonly passed: boolean;
+  /**
+   * `"incomplete"` means some checks could not run — currently the
+   * synchronous Aperture path, which cannot run the independent solver
+   * without the geometry kernel. Use `PatEngine.validateAsync` for a
+   * complete verdict.
+   */
+  readonly status: "passed" | "failed" | "incomplete";
   readonly type: PatQuestionType;
   readonly failures: readonly string[];
+  readonly warnings: readonly string[];
 }
 
 export interface QuestionAsset {

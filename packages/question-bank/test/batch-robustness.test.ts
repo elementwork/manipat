@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ConfigurationError,
   GenerationTargetError,
+  createPatEngine,
   generateBatch,
   validateBatchConfig,
   type AnyPatQuestion,
@@ -18,7 +19,8 @@ const stubQuestion = (
   type: "angle" | "cube-counting" = "angle",
 ): AnyPatQuestion => ({
   id,
-  engineVersion: "0.1.0",
+  engineVersion: "0.2.0",
+  schemaVersion: 2,
   type,
   seed: `stub:${id}`,
   templateId: "stub",
@@ -42,7 +44,7 @@ const stubQuestion = (
           (_, index) => ({ x: index, y: 0, z: 0 }),
         ),
         svg: "<svg></svg>", fingerprint: "fig",
-        paintingConvention: "exposed-except-bottom", floatingCount: 0,
+        paintingConvention: "exposed-except-ground-bottom", floatingCount: 0,
       },
       targetPaintedFaces: 2,
     },
@@ -135,6 +137,12 @@ describe("batch config validation", () => {
     ["maxAttempts negative", { ...valid, maxAttemptsPerQuestion: -3 }, /maxAttemptsPerQuestion/],
     ["maxAttempts fractional", { ...valid, maxAttemptsPerQuestion: 1.5 }, /maxAttemptsPerQuestion/],
     ["unknown top-level key", { ...valid, seeds: "x" }, /unknown key "seeds"/],
+    ["dedup bogus", { ...valid, dedup: "fuzzy" }, /dedup must be/],
+    ["nearThresholdScale above 1", { ...valid, nearThresholdScale: 1.5 }, /nearThresholdScale/],
+    ["nearThresholdScale negative", { ...valid, nearThresholdScale: -0.1 }, /nearThresholdScale/],
+    ["nearThresholdScale NaN", { ...valid, nearThresholdScale: Number.NaN }, /nearThresholdScale/],
+    ["nearThresholdScale with dedup exact", { ...valid, dedup: "exact", nearThresholdScale: 0.5 }, /only applies/],
+    ["nearThresholdScale with dedup off", { ...valid, dedup: "off", nearThresholdScale: 0 }, /only applies/],
   ])("rejects %s before generating anything", async (_label, config, pattern) => {
     let generated = false;
     const engine = {
@@ -278,7 +286,16 @@ describe("batch failure accounting and group rollback", () => {
       generated: 0,
       rejected: {},
       failedAttempts: 4,
+      difficulty: "difficulty 3",
+      dedupMode: "near",
+      nearThresholdScale: 1,
+      exactDuplicateRejected: 0,
+      nearDuplicateRejected: 0,
     });
+    expect((failure as Error).message).toContain("0/2 angle questions");
+    expect((failure as Error).message).toContain("difficulty 3");
+    expect((failure as Error).message).toContain("no partial batch was emitted");
+    expect((failure as Error).message).toContain("mix difficulty bands");
 
     // Validation-failure variant: every generated candidate is rejected
     // exactly once in the snapshot (no double counting).
@@ -298,4 +315,135 @@ describe("batch failure accounting and group rollback", () => {
     expect(details?.rejected).toEqual({ "validation:stub-invalid": 3 });
     expect(details?.failedAttempts).toBe(3);
   });
+});
+
+describe("dedup modes and near-threshold scale (d1 saturation escape hatch)", () => {
+  /** Angle stub jittered by 0.01°: a semantic near-duplicate, not exact. */
+  const nearStub = (base: AnyPatQuestion, id: string): AnyPatQuestion => {
+    const prompt = base.prompt as { items: Array<{ id: number; angleDegrees: number }> };
+    return {
+      ...base,
+      id,
+      correctChoiceIndex: 1,
+      seed: `stub:${id}`,
+      prompt: {
+        ...prompt,
+        items: prompt.items.map((item) => ({ ...item, angleDegrees: item.angleDegrees + 0.01 })),
+      },
+    } as unknown as AnyPatQuestion;
+  };
+
+  it("default near mode rejects near duplicates and reports its settings in stats", async () => {
+    const a = stubQuestion("a", 0, "fp-x");
+    const engine = stubEngine({
+      groups: [[a], [nearStub(a, "a-near")], [stubQuestion("b", 1, "fp-y")]],
+    });
+    const result = await generateBatch(engine, {
+      seed: "dedup-default", categories: { angle: 2 }, difficulty: 3,
+    });
+    expect(result.questions.map(({ id }) => id)).toEqual(["a", "b"]);
+    expect(result.stats.rejected).toEqual({ "duplicate-near": 1 });
+    expect(result.stats.nearDuplicateRejected).toBe(1);
+    expect(result.stats.dedupMode).toBe("near");
+    expect(result.stats.nearThresholdScale).toBe(1);
+    expectAccounting(result.stats);
+  });
+
+  it("dedup exact admits near duplicates but still rejects exact ones", async () => {
+    const a = stubQuestion("a", 0, "fp-x");
+    const engine = stubEngine({
+      groups: [[a], [nearStub(a, "a-near")], [stubQuestion("a-copy", 2, "fp-x")],
+        [stubQuestion("b", 2, "fp-y")]],
+    });
+    const result = await generateBatch(engine, {
+      seed: "dedup-exact", categories: { angle: 3 }, difficulty: 3, dedup: "exact",
+    });
+    expect(result.questions.map(({ id }) => id)).toEqual(["a", "a-near", "b"]);
+    expect(result.stats.rejected).toEqual({ duplicate: 1 });
+    expect(result.stats.nearDuplicateRejected).toBe(0);
+    expect(result.stats.dedupMode).toBe("exact");
+    expectAccounting(result.stats);
+  });
+
+  it("nearThresholdScale 0 is exact-only; a small scale admits the 0.01° jitter", async () => {
+    const a = stubQuestion("a", 0, "fp-x");
+    for (const scale of [0, 0.1]) {
+      const engine = stubEngine({ groups: [[a], [nearStub(a, "a-near")]] });
+      const result = await generateBatch(engine, {
+        seed: `dedup-scale-${scale}`, categories: { angle: 2 }, difficulty: 3,
+        nearThresholdScale: scale,
+      });
+      expect(result.questions.map(({ id }) => id)).toEqual(["a", "a-near"]);
+      expect(result.stats.dedupMode).toBe("near");
+      expect(result.stats.nearThresholdScale).toBe(scale);
+      expectAccounting(result.stats);
+    }
+  });
+
+  it("dedup off admits exact repeats but the duplicate-id guard still applies", async () => {
+    const engine = stubEngine({
+      groups: [
+        [stubQuestion("a", 0, "fp-x")],
+        [stubQuestion("a-copy", 1, "fp-x")],
+        [stubQuestion("a", 2, "fp-z")],
+        [stubQuestion("b", 2, "fp-y")],
+      ],
+    });
+    const result = await generateBatch(engine, {
+      seed: "dedup-off", categories: { angle: 3 }, difficulty: 3, dedup: "off",
+    });
+    expect(result.questions.map(({ id }) => id)).toEqual(["a", "a-copy", "b"]);
+    expect(result.stats.rejected).toEqual({ "duplicate-id": 1 });
+    expect(result.stats.dedupMode).toBe("off");
+    expectAccounting(result.stats);
+  });
+
+  it("saturation error names delivered/target, category, band, and both remedies", async () => {
+    // Every candidate is the same semantic question: the d1-style
+    // saturated space. Default near mode must fail atomically with
+    // actionable guidance, never emit a partial batch.
+    const engine = stubEngine({
+      groups: Array.from({ length: 40 }, (_, index) => [stubQuestion(`q${index}`, index % 4, "fp-same")]),
+    });
+    const failure = await generateBatch(engine, {
+      seed: "saturated", categories: { angle: 5 }, difficulty: 1,
+      maxAttemptsPerQuestion: 4,
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(GenerationTargetError);
+    const message = (failure as Error).message;
+    expect(message).toContain("1/5 angle questions");
+    expect(message).toContain("difficulty 1");
+    expect(message).toContain("no partial batch was emitted");
+    expect(message).toContain("mix difficulty bands");
+    expect(message).toContain("--near-threshold");
+    expect(message).toContain("--dedup exact");
+    expect(message).toContain("--dedup off");
+    const details = (failure as GenerationTargetError).details;
+    expect(details).toMatchObject({
+      category: "angle", requested: 5, accepted: 1,
+      difficulty: "difficulty 1", dedupMode: "near", nearThresholdScale: 1,
+    });
+    expect(details?.exactDuplicateRejected).toBeGreaterThan(0);
+  });
+});
+
+describe("Paper d1 saturation (real engine)", () => {
+  it("dedup off delivers 300 Paper difficulty-1 questions that near/exact cannot", async () => {
+    const engine = await createPatEngine();
+    // The Paper d1 semantic space holds only ~250 distinct questions
+    // (re-audit: 109/300 distinct semantic keys in a raw sample), so a
+    // 300-question single-band batch is unreachable under exact or near
+    // dedup and fails atomically; dedup off is the documented escape.
+    const result = await generateBatch(engine, {
+      seed: "d1-saturation-probe",
+      categories: { "paper-folding": 300 },
+      difficulty: 1,
+      dedup: "off",
+    });
+    expect(result.questions).toHaveLength(300);
+    expect(result.stats.accepted).toBe(300);
+    expect(result.stats.dedupMode).toBe("off");
+    expect(new Set(result.questions.map(({ id }) => id)).size).toBe(300);
+    expectAccounting(result.stats);
+  }, 60_000);
 });

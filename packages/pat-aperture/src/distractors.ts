@@ -1403,7 +1403,13 @@ const selectDistractors = (
       const score = set.reduce((sum, entry) => sum + entryScore(entry), 0)
         + popcount(chosen.reduce((mask, index) => mask | kindBits[index]!, 0)) * 0.35
         + popcount(chosen.reduce((mask, index) => mask | parameterBits[index]!, 0)) * 0.15
-        - medianDistance * 10;
+        // Bands whose ceiling allows 4/4 single-parameter sets
+        // (re-audit §9) get a composition bonus so the all-near-miss
+        // set is a regular occurrence, not a rarity; the median
+        // similarity term below still guards the band.
+        + (spec.maxSingleParameterDistractors >= count
+          && singleParameterCount === count ? 0.15 : 0)
+        - medianDistance * 18;
       if (singleParameterCount >= spec.minSingleParameterDistractors
         && singleParameterCount <= spec.maxSingleParameterDistractors) {
         if (score > bestScore) {
@@ -1500,7 +1506,9 @@ export const generateApertureDistractors = (
     }
   };
 
-  admitMore(12);
+  // Bands allowing 4/4 single-parameter sets admit a deeper pool so
+  // four mutually separated near misses can actually be present.
+  admitMore(spec.maxSingleParameterDistractors >= count ? 15 : 12);
   let selected = selectDistractors(admitted, count, spec, jitter);
   const singleParameterCount = (set: readonly ApertureDistractor[]): number =>
     set.filter(({ kind }) => kind === "single-parameter-proportion").length;

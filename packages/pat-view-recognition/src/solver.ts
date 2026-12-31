@@ -6,6 +6,11 @@ import {
   type ProjectionFrame,
 } from "@manipat/geometry";
 import { checkOrthogonalSolidConsistency } from "./cell-sat.js";
+import {
+  detectTfeFeatureGroups,
+  tagTfeSegments,
+  type TfeFeatureGroup,
+} from "./features.js";
 import type {
   TfeChoiceAnalysis,
   TfeInconsistency,
@@ -85,11 +90,13 @@ import type {
  * or a boss on the wrong side in the diagonal plate composite — because
  * the misplaced circle/wall lines then have no depth assignment covered
  * by the given views (locked by the vocabulary oracle tests). What it
- * cannot prove is a pure solid/dashed status error in such a drawing (e.g. a hole
- * circle redrawn dashed as if it were an under-plate boss), because
- * checks 2-4 ignore which lines are dashed; a mirror whose feature
- * coordinates happen to align can likewise pass even though no solid
- * realizes it. The generator therefore only admits distractors this
+ * Pure solid/dashed status errors on whole feature groups (a hole
+ * circle redrawn dashed as if it were an under-plate boss, boss walls
+ * redrawn dashed as if they were hole walls) are decided by check 6
+ * (feature-status, below) when both given views carry unambiguous
+ * wall-pair evidence; a single flipped chord/line, or a mirror whose
+ * feature coordinates happen to align, can still pass even though no
+ * solid realizes it. The generator therefore only admits distractors this
  * solver proves inconsistent (see distractors.ts), so an emitted
  * question always has exactly one consistent choice; a hand-made
  * question whose distractor is correspondence-consistent but unrealizable
@@ -564,6 +571,278 @@ const givenSegmentExplainable = (
   return true;
 };
 
+// ---------------------------------------------------------------------------
+// Check 6: feature-status correspondence (re-audit leftover 2).
+//
+// Checks 3-4 ignore which lines are dashed, so in a curved drawing a
+// pure solid/dashed error — a through-hole circle redrawn dashed as if
+// it were an under-plate boss, boss walls redrawn dashed as if they
+// were hole walls — used to be unrefutable and admission filtered such
+// candidates out (visibility-flip reached only ~1/90 at band 5).
+// This check decides the status of whole feature groups (features.ts)
+// from the given views:
+//
+// - Circle group in the choice: both given views must show the
+//   feature's wall pair (lines at centre ± radius along the shared
+//   axis, agreeing status and depth interval). The circle is hidden
+//   exactly when a covering surface level nearer than the feature
+//   covers or brackets its centre in BOTH given views at the same
+//   depth level (e.g. the plate-top level over an under-plate boss;
+//   bracketing because that line breaks around a rib sitting on the
+//   plate). Covering lines at different levels in the two views
+//   belong to different features and prove nothing. Otherwise the
+//   opening / boss face toward the camera is visible: a through-hole
+//   in a plate reads visible even though a rib covers its centre in
+//   one given view, because the other view shows the rib beside the
+//   hole, not over it.
+// - Wall-pair group in the choice: the given view sharing the pair's
+//   span axis must show the same feature as a pair with matching span
+//   and separation, corroborated by a feature footprint of matching
+//   width in the other given view; the pair's solid/dashed status
+//   must equal that pair's status (hole walls are dashed in both side
+//   views, boss walls solid in both). Mixed-status groups (one wall
+//   or a quarter circle flipped) are checked against the same
+//   unanimous evidence.
+//
+// Guards keep the check conservative: ambiguous or disagreeing
+// evidence, and drawings where another line crosses the feature's
+// bounding box (a possible occluder the rule cannot model), are
+// skipped, never refuted. Boundary: a feature covered by a slanted
+// surface, or occluded in exactly one side view by a wall whose lines
+// do not cross the pair box, is outside this check; such candidates
+// remain admission-filtered as before.
+// ---------------------------------------------------------------------------
+
+const FEATURE_TOL = 1.5;
+/** Wall lines sit exactly at centre ± radius in model units. */
+const PAIR_COORD_TOL = 0.75;
+
+interface PairEvidence {
+  readonly interval: readonly [number, number];
+  readonly status: "visible" | "hidden";
+}
+
+/**
+ * Wall-pair evidence for a circle in one given view: axis-aligned
+ * lines at shared-coordinate centre ± radius, spanning a common depth
+ * interval with one agreed status. The interval is the overlap of the
+ * two sides' spans, so an unrelated line near one wall's coordinate
+ * (a rib wall a unit away) cannot stretch the feature interval.
+ */
+const circlePairEvidence = (
+  diagram: TfePresentedView,
+  sharedAxis: Axis,
+  depthAxis: Axis,
+  centerShared: number,
+  radius: number,
+): PairEvidence | null => {
+  const sides: Array<PairEvidence | null> = [];
+  for (const side of [-1, 1] as const) {
+    const target = centerShared + side * radius;
+    const byStatus = new Map<string, Array<readonly [number, number]>>();
+    for (const segment of taggedSegments(diagram)) {
+      const sharedA = axisCoordinate(diagram.name, sharedAxis, segment.a);
+      const sharedB = axisCoordinate(diagram.name, sharedAxis, segment.b);
+      const depthA = axisCoordinate(diagram.name, depthAxis, segment.a);
+      const depthB = axisCoordinate(diagram.name, depthAxis, segment.b);
+      if (sharedA === null || sharedB === null || depthA === null || depthB === null) continue;
+      if (Math.abs(sharedA - target) > PAIR_COORD_TOL
+        || Math.abs(sharedB - target) > PAIR_COORD_TOL) continue;
+      const interval: readonly [number, number] = [
+        Math.min(depthA, depthB),
+        Math.max(depthA, depthB),
+      ];
+      if (interval[1] - interval[0] < Math.max(4, radius * 0.35)) continue;
+      byStatus.set(segment.status, [...(byStatus.get(segment.status) ?? []), interval]);
+    }
+    let best: PairEvidence | null = null;
+    let bestLength = 0;
+    for (const [status, intervals] of byStatus) {
+      const interval: readonly [number, number] = [
+        Math.min(...intervals.map(([low]) => low)),
+        Math.max(...intervals.map(([, high]) => high)),
+      ];
+      const length = intervals.reduce((sum, [low, high]) => sum + high - low, 0);
+      if (length > bestLength) {
+        bestLength = length;
+        best = { interval, status: status as PairEvidence["status"] };
+      }
+    }
+    sides.push(best);
+  }
+  const [first, second] = sides;
+  if (first === null || second === null || first === undefined || second === undefined) return null;
+  if (first.status !== second.status) return null;
+  const overlap: readonly [number, number] = [
+    Math.max(first.interval[0], second.interval[0]),
+    Math.min(first.interval[1], second.interval[1]),
+  ];
+  const shorter = Math.min(
+    first.interval[1] - first.interval[0],
+    second.interval[1] - second.interval[0],
+  );
+  if (overlap[1] - overlap[0] < shorter * 0.5) return null;
+  return { interval: overlap, status: first.status };
+};
+
+/**
+ * Depth levels (camera-side transformed, larger = nearer) at which a
+ * visible surface line covers or brackets the feature centre in this
+ * view. Bracketing counts because the covering surface's line is
+ * interrupted where another feature sits on it (the plate-top line
+ * breaks around a rib, but the plate still covers an under-plate
+ * boss). A level only proves occlusion when BOTH given views show it
+ * at the same depth: covering lines at different levels belong to
+ * different features (a boss top in front, a wedge top in end) and
+ * neither covers the feature.
+ */
+const coveringLevels = (
+  diagram: TfePresentedView,
+  sharedAxis: Axis,
+  depthAxis: Axis,
+  centerShared: number,
+  nearSign: 1 | -1,
+): readonly number[] => {
+  const byLevel = new Map<number, Array<readonly [number, number]>>();
+  for (const segment of taggedSegments(diagram)) {
+    if (segment.status !== "visible") continue;
+    const sharedA = axisCoordinate(diagram.name, sharedAxis, segment.a);
+    const sharedB = axisCoordinate(diagram.name, sharedAxis, segment.b);
+    const depthA = axisCoordinate(diagram.name, depthAxis, segment.a);
+    const depthB = axisCoordinate(diagram.name, depthAxis, segment.b);
+    if (sharedA === null || sharedB === null || depthA === null || depthB === null) continue;
+    if (Math.abs(depthA - depthB) > FEATURE_TOL) continue;
+    if (Math.abs(sharedB - sharedA) < 4) continue;
+    const level = nearSign * (depthA + depthB) / 2;
+    const interval: readonly [number, number] = [
+      Math.min(sharedA, sharedB),
+      Math.max(sharedA, sharedB),
+    ];
+    byLevel.set(level, [...(byLevel.get(level) ?? []), interval]);
+  }
+  const levels: number[] = [];
+  for (const [level, intervals] of byLevel) {
+    const covers = intervals.some(([low, high]) =>
+      centerShared >= low - TOL && centerShared <= high + TOL);
+    const brackets = intervals.some(([, high]) => high < centerShared)
+      && intervals.some(([low]) => low > centerShared);
+    if (covers || brackets) levels.push(level);
+  }
+  return levels;
+};
+
+/** Another line crossing the group's box interior: unmodelled occluder. */
+const hasInteriorCrossing = (
+  segments: readonly { readonly a: Vec2; readonly b: Vec2 }[],
+  group: TfeFeatureGroup,
+): boolean => {
+  const members = new Set(group.segmentIndices);
+  const { min, max } = group.bbox;
+  return segments.some((segment, index) => {
+    if (members.has(index)) return false;
+    const mid: Vec2 = [(segment.a[0] + segment.b[0]) / 2, (segment.a[1] + segment.b[1]) / 2];
+    return mid[0] > min[0] + 1 && mid[0] < max[0] - 1
+      && mid[1] > min[1] + 1 && mid[1] < max[1] - 1;
+  });
+};
+
+const featureStatusProblems = (
+  context: SolverContext,
+  choice: TfePresentedView,
+): readonly string[] => {
+  const problems: string[] = [];
+  const { u, v, depth, near } = VIEW_AXES[context.missingView];
+  const choiceSegments = tagTfeSegments(choice.view);
+  const groups = detectTfeFeatureGroups(choiceSegments, choice.view.bounds);
+
+  for (const group of groups) {
+    // Mixed-status groups are checked too: one flipped wall/chord
+    // against unanimous given-view evidence is the visibility error.
+    // The interior-crossing guard skips groups another line crosses,
+    // where partial occlusion could legitimately mix status.
+    if (hasInteriorCrossing(choiceSegments, group)) continue;
+    if (group.kind === "circle" && group.radius !== undefined) {
+      const evidenceU = circlePairEvidence(
+        context.givenU, u, depth, group.center[0], group.radius,
+      );
+      const evidenceV = circlePairEvidence(
+        context.givenV, v, depth, group.center[1], group.radius,
+      );
+      if (evidenceU === null || evidenceV === null) continue;
+      if (evidenceU.status !== evidenceV.status) continue;
+      const interval: readonly [number, number] = [
+        Math.max(evidenceU.interval[0], evidenceV.interval[0]),
+        Math.min(evidenceU.interval[1], evidenceV.interval[1]),
+      ];
+      if (interval[1] - interval[0]
+        < Math.min(
+          evidenceU.interval[1] - evidenceU.interval[0],
+          evidenceV.interval[1] - evidenceV.interval[0],
+        ) * 0.4) continue;
+      const nearEnd = Math.max(near * interval[0], near * interval[1]);
+      const levelsU = coveringLevels(context.givenU, u, depth, group.center[0], near)
+        .filter((level) => level > nearEnd + 1);
+      const levelsV = coveringLevels(context.givenV, v, depth, group.center[1], near)
+        .filter((level) => level > nearEnd + 1);
+      const occluded = levelsU.some((levelU) =>
+        levelsV.some((levelV) => Math.abs(levelU - levelV) <= FEATURE_TOL));
+      const expected = occluded ? "hidden" : "visible";
+      if (group.status !== expected) {
+        problems.push(
+          `feature circle at (${group.center[0].toFixed(1)}, ${group.center[1].toFixed(1)}) `
+          + `is drawn ${group.status} but the given views show the feature `
+          + `${occluded ? "covered by nearer material" : "open toward the camera"}, `
+          + `so it must be ${expected}`,
+        );
+      }
+      continue;
+    }
+    if (group.kind === "pair" && group.separation !== undefined && group.span !== undefined) {
+      const vertical = group.orientation === "vertical";
+      const evidenceView = vertical ? context.givenV : context.givenU;
+      const corroborationView = vertical ? context.givenU : context.givenV;
+      const evidenceSegments = tagTfeSegments(evidenceView.view);
+      const evidenceGroups = detectTfeFeatureGroups(evidenceSegments, evidenceView.view.bounds)
+        .filter((candidate) => candidate.kind === "pair"
+          && candidate.orientation === group.orientation
+          && candidate.status !== "mixed"
+          && candidate.separation !== undefined
+          && Math.abs(candidate.separation - group.separation!) <= FEATURE_TOL
+          && candidate.span !== undefined
+          && Math.abs(candidate.span[0] - group.span![0]) <= FEATURE_TOL
+          && Math.abs(candidate.span[1] - group.span![1]) <= FEATURE_TOL
+          && !hasInteriorCrossing(evidenceSegments, candidate));
+      const evidenceStatuses = new Set(evidenceGroups.map(({ status }) => status));
+      if (evidenceStatuses.size !== 1) continue;
+      const corroborationSegments = tagTfeSegments(corroborationView.view);
+      const corroborated = detectTfeFeatureGroups(
+        corroborationSegments,
+        corroborationView.view.bounds,
+      ).some((candidate) => {
+        const range = vertical
+          ? [candidate.bbox.min[0], candidate.bbox.max[0]] as const
+          : [candidate.bbox.min[1], candidate.bbox.max[1]] as const;
+        const groupRange = vertical
+          ? [group.bbox.min[0], group.bbox.max[0]] as const
+          : [group.bbox.min[1], group.bbox.max[1]] as const;
+        return Math.abs(range[0] - groupRange[0]) <= FEATURE_TOL
+          && Math.abs(range[1] - groupRange[1]) <= FEATURE_TOL;
+      });
+      if (!corroborated) continue;
+      const expected = [...evidenceStatuses][0]!;
+      if (group.status !== expected) {
+        problems.push(
+          `feature wall pair at (${group.center[0].toFixed(1)}, ${group.center[1].toFixed(1)}) `
+          + `is drawn ${group.status} but the ${evidenceView.name} view shows the same `
+          + `feature's walls ${expected} (hole walls dashed in both side views, `
+          + "boss walls solid in both)",
+        );
+      }
+    }
+  }
+  return problems;
+};
+
 const buildContext = (
   givenViews: readonly TfePresentedView[],
   missingView: TfeViewName,
@@ -620,6 +899,10 @@ const analyzeTfeChoiceUncached = (
   const inconsistencies: TfeInconsistency[] = [];
   for (const detail of extentProblems(context, choice)) {
     inconsistencies.push({ kind: "extent-alignment", detail });
+  }
+  if (inconsistencies.length > 0) return { consistent: false, inconsistencies };
+  for (const detail of featureStatusProblems(context, choice)) {
+    inconsistencies.push({ kind: "feature-status", detail });
   }
   if (inconsistencies.length > 0) return { consistent: false, inconsistencies };
   const { u, v } = VIEW_AXES[missingView];

@@ -1,10 +1,14 @@
 import {
   canonicalStringify,
+  ENGINE_VERSION,
+  QUESTION_SCHEMA_VERSION,
   createRandomSource,
   fingerprint64,
   type JsonValue,
   type RandomSource,
   type Vec2,
+  deriveDifficultyScore,
+  difficultyRamp,
 } from "@manipat/core";
 import {
   ANGLE_DIFFICULTY_SPECS,
@@ -233,7 +237,8 @@ export const generateAngleQuestion = (
   };
   const base: AngleQuestion = {
     id: `angle-${fingerprint64(`${seed}:${difficulty}:${itemFingerprint}`)}`, // batch 6: seed+band in id (same seed D4/D5 must not collide)
-    engineVersion: "0.1.0",
+    engineVersion: ENGINE_VERSION,
+    schemaVersion: QUESTION_SCHEMA_VERSION,
     type: "angle",
     seed,
     templateId: "angle-ranking-v3",
@@ -247,8 +252,13 @@ export const generateAngleQuestion = (
       orderSmallestToLargest: correctOrder,
     },
     difficulty: {
-      raw: 1 / medianGapDegrees,
-      normalized: difficulty / 5,
+      // Score derived from measured gaps (smaller gap = harder), not the
+      // band label (re-audit P2-15).
+      ...deriveDifficultyScore([
+        { value: 1 - difficultyRamp(medianGapDegrees, 2, 14), weight: 2 },
+        { value: 1 - difficultyRamp(minimumGapDegrees, 2, 14) },
+        { value: obtuseFraction },
+      ]),
       band: difficulty,
       components: {
         minimumGapDegrees,

@@ -1,4 +1,4 @@
-import { EPS, type Segment2, type ValidationCheck } from "@manipat/core";
+import { EPS, questionVersionCheck, type Segment2, type ValidationCheck } from "@manipat/core";
 import { canonicalizeOrthographicView, type OrthographicView } from "@manipat/geometry";
 import {
   TFE_DIFFICULTY_SPECS,
@@ -264,6 +264,7 @@ export const validateTfeQuestion = (question: TfeQuestion): TfeValidationResult 
     : tfeViewLineMetrics(correct).logicalTotal;
   const difficultyProblem = difficultyComponentsProblem(question);
   const checks = [
+    questionVersionCheck(question),
     check("given-view-count", question.prompt.givenViews.length === 2),
     check("choice-count", question.choices.length === 4),
     check("unique-choices", new Set(canonicalFingerprints).size === 4),

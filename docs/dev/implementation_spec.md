@@ -333,14 +333,11 @@ manipat/
 │           ├── inspect.ts
 │           └── benchmark.ts
 │
-├── apps/
-│   ├── playground/
-│   └── benchmark-viewer/
+├── runtime/            (interactive runtime package; no apps/ directory)
 │
 └── fixtures/
     ├── geometry/
-    ├── questions/
-    └── golden-svg/
+    └── readable-golden.json   (no golden-svg store; removed batch 6)
 ```
 
 ---
@@ -548,7 +545,8 @@ export type PatQuestionType =
 
 export interface PatQuestion<TPrompt, TAnswer, TExplanation> {
   id: string;
-  engineVersion: string;
+  engineVersion: string; // current "0.2.0" (ENGINE_VERSION in @manipat/core)
+  schemaVersion: number; // current 2 (QUESTION_SCHEMA_VERSION)
   type: PatQuestionType;
   seed: string;
   templateId: string;
@@ -964,8 +962,9 @@ Question object:
 - high-contrast edges;
 - neutral background;
 - consistent object scale (see shared display scale below);
-- pictorial azimuth chosen from spins {0, 90, 180, 270} about +Z so the
-  target silhouette's defining edges are maximally visible; reject the seed
+- pictorial azimuth drawn randomly from spins {0, 90, 180, 270} about +Z
+  whose decisive-edge visibility is within 0.15 of the best (not always the
+  maximal spin; the pictorial may also be inverted); reject the seed
   when even the best spin hides too much of the decisive outline (current
   floor: 30% length-weighted decisive-edge visibility). This is an
   edge-level proxy — semantic features have no triangle-level identity yet,
@@ -1028,8 +1027,10 @@ not vertex-only; the motion search is bounded candidate placement
 (edge-aligned rotations, centroid/bbox/vertex-contact translations), not a
 complete motion-planning proof. Non-principal insertion axes are out of
 scope. The synchronous validator without a solver result cannot detect a
-zero-solution question; `PatEngine.validateAsync` (used by CLI validate
-and batch generation) always runs the solver.
+zero-solution question, so synchronous `PatEngine.validate` returns
+`status: "incomplete"` / `passed: false` for Aperture instead of passing;
+`PatEngine.validateAsync` (used by CLI validate and batch generation)
+always runs the solver and returns a complete verdict.
 
 Implement two modes explicitly.
 
@@ -1246,6 +1247,24 @@ Prefer structural mutations:
 - swap projection of a feature;
 - omit hole/recess evidence.
 
+**Implemented mutation set (batch 5 + re-audit leftover 2, 2026-12-30):**
+twelve kinds — wrong-projection, move-line, shorten-line,
+visibility-flip (single line, one wall of a pair, a quarter circle
+chain, or a whole rectangle), mirror-view, dimension-change,
+add-edge, delete-edge, and the semantic feature family operating on
+detected feature groups (hole/boss circle, wall pair, box rectangle;
+`packages/pat-view-recognition/src/features.ts`): feature-kind-swap
+(hole drawn as boss / boss as hole), feature-swap (two features
+exchange positions), feature-duplicate (two bosses and no hole, or
+vice versa), feature-flip-side (boss above the plate instead of
+below). Band weights make the semantic family plus visibility flips
+dominate band 5 (measured: semantic ≈39% of band-5 distractors,
+≈37% in cylinder questions, visibility-flip ≈15%, no family above
+40%), so the composition cannot be learned as mostly
+move/mirror/dimension line surgery. Every distractor's logical line
+count stays within ±1 of the correct view and no width/height/line
+count value occurs exactly 3 times among the 4 choices.
+
 Every choice must pass uniqueness checks.
 
 ## 17.8 TFE validation
@@ -1262,10 +1281,19 @@ segment, must be explainable by a depth assignment whose projections are
 covered by the other views' segment unions, hidden lines included), and —
 when all three views are axis-aligned — an exact orthogonal-solid SAT
 check (`cell-sat.ts`) that a solid exists whose three views match the
-presented visible/hidden line semantics. The validator requires exactly
+presented visible/hidden line semantics — and a feature-status check
+(re-audit leftover 2) deciding whole feature groups' solid/dashed
+status in curved drawings from both given views' wall-pair evidence
+(circle hidden exactly when a covering surface level nearer than the
+feature covers/brackets its centre in both given views at the same
+depth level; wall-pair status equal in both side views), with
+conservative guards that skip ambiguous evidence or groups another
+line crosses. The validator requires exactly
 one consistent choice, equal to the labelled answer, with every distractor
 carrying a named inconsistency reason. Boundaries: slanted/curved views
-get the correspondence checks only (necessary, not sufficient); SAT
+get correspondence + feature-status checks (necessary, not
+sufficient; single flipped chords/lines and slanted-surface occlusion
+remain outside); SAT
 timeout/oversize returns unknown and counts as consistent (conservative:
 distractors are never admitted on unknown, and a resulting multi-solution
 fails validation); atomic intervals under 1 model unit do not constrain
@@ -1547,10 +1575,16 @@ Constraint: all cubes must be part of one intended structure.
 For each cube:
 
 ```text
-painted faces = 6 - occupied orthogonal neighbors
+painted faces = 6 - occupied orthogonal neighbors - (1 if z = 0 else 0)
 ```
 
-If DAT convention assumes all exposed external faces are painted, implement exactly that assumption in the question rules.
+DAT convention (Research §9.3, owner decision 2026-12-30): every exposed
+face is painted except the ground-resting bottom; a floating cube's
+exposed underside IS painted. Edge-only or corner-only contact is not a
+cemented connection and is rejected. The persisted
+`paintingConvention` value is `"exposed-except-ground-bottom"`; the
+superseded `"exposed-except-bottom"` fails validation, so stored cube
+questions from before this change must be regenerated.
 
 Count cubes by:
 
@@ -2206,7 +2240,7 @@ CLI should accept either numeric or named forms:
 --difficulty medium
 ```
 
-Internally retain the continuous difficulty score and component metrics. The CLI band is a target filter, not the complete difficulty model.
+Internally retain the continuous difficulty score and component metrics. The score (`difficulty.raw` 0–100, `difficulty.normalized` 0–1) is derived from the measured difficulty components via `deriveDifficultyScore` in `@manipat/core` — a weighted mean of per-category subscores mapped from actual component values — never from the band label alone (re-audit P2-15). The CLI band is a target filter and the authoritative difficulty contract, not the complete difficulty model.
 
 Support difficulty ranges:
 
@@ -2535,16 +2569,13 @@ fold then exact unfold ⇒ original punch coordinates
 
 Use a property-testing library if desired.
 
-## 31.3 Golden SVG tests
+## 31.3 Readable golden tests
 
-Store approved SVGs for:
-
-- canonical apertures;
-- canonical TFE views;
-- paper-fold sequences;
-- form-development nets.
-
-Normalize SVG before diffing.
+(Updated batch 6, 2026-12-30: the provenance-unknown golden SVGs were
+removed.) Store hand-derived readable expectations in
+`fixtures/readable-golden.json` — segment tables, face adjacency, hole sets,
+painted-face tallies, answers with reasons — at production parameters, and
+assert generated output against them. Fingerprint goldens are secondary.
 
 ## 31.4 Solver tests
 
@@ -2967,7 +2998,10 @@ boss/through-hole, wedge and rounded-edge vocabulary with admission-filtered
 distractors; Paper partial folds, peel-back layer-stack folds and half-hole
 placement; Cube floating cubes per Research §9.2 (single side-face anchor,
 nothing beneath; edge/corner contact alone is not a connection) with the
-§9.3 bottom-face rule (never painted, grounded/stacked/floating) and
+§9.3 bottom-face rule as originally implemented (never painted,
+grounded/stacked/floating — superseded 2026-12-30: only the
+ground-resting bottom is unpainted, a floating underside is painted;
+see §20.3) and
 single-cube picture-signature ablation; Aperture base+1-3-feature keyhole
 vocabulary, semantic near-miss distractors proven non-equivalent and
 non-containing, 6-direction entry including inversion, distractor quality
@@ -3075,9 +3109,7 @@ I10. duplicate/equivalent choices are rejected
 Example high-level API:
 
 ```ts
-const engine = await createPatEngine({
-  engineVersion: "1.0.0",
-});
+const engine = await createPatEngine(); // defaults to ENGINE_VERSION (0.2.0)
 
 const question = await engine.generate({
   type: "aperture",

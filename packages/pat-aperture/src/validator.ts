@@ -1,4 +1,4 @@
-import { EPS, type ValidationCheck, type Vec2 } from "@manipat/core";
+import { EPS, questionVersionCheck, type ValidationCheck, type Vec2 } from "@manipat/core";
 import {
   mapSilhouette,
   signedPolygonArea,
@@ -287,6 +287,7 @@ const difficultyComponentsProblem = (question: ApertureQuestion): string | null 
   if (components.fallbackDistractorCount !== fallbackCount) return "fallback-count-mismatch";
   if (components.singleParameterDistractorCount !== singleParameterCount) return "single-parameter-count-mismatch";
   if (singleParameterCount < spec.minSingleParameterDistractors) return "single-parameter-floor";
+  if (singleParameterCount > spec.maxSingleParameterDistractors) return "single-parameter-ceiling";
   const sorted = [...measured].sort((a, b) => a - b);
   const median = sorted.length === 4 ? (sorted[1]! + sorted[2]!) / 2 : 0;
   if (Math.abs(median - components.medianSimilarity) > 0.025) return "median-similarity-mismatch";
@@ -336,6 +337,7 @@ export const validateApertureQuestion = (
     APERTURE_DIFFICULTY_SPECS[question.difficulty.band].minTargetComplexity;
   const difficultyProblem = difficultyComponentsProblem(question);
   const checks: ValidationCheck[] = [
+    questionVersionCheck(question),
     check("choice-count", question.choices.length === 5, { actual: question.choices.length }),
     check("stored-fingerprints", question.choices.every(
       (choice, index) => choice.fingerprint === recomputedFingerprints[index],

@@ -20,10 +20,6 @@ const escapeHtml = (value: string): string => value
 
 const answerLetter = (index: number): string => String.fromCharCode(65 + index);
 const formatNumber = (value: number): string => Number(value.toFixed(2)).toString();
-const formatPoint2 = ([x, y]: readonly [number, number]): string =>
-  `(${formatNumber(x)}, ${formatNumber(y)})`;
-const formatPoint3 = ({ x, y, z }: { readonly x: number; readonly y: number; readonly z: number }): string =>
-  `(${x}, ${y}, ${z})`;
 
 const titleCase = (value: string): string => value
   .split("-")
@@ -105,7 +101,7 @@ const APERTURE_REASON_TEXT: Readonly<Record<string, string>> = {
   "wrong-concavity": "concavity in the wrong place or of the wrong shape",
   "wrong-position": "a feature is shifted from its true position",
   "wrong-projection": "silhouette of a different projection of the object",
-  "non-principal-silhouette": "silhouette from a non-principal direction, not the target orientation",
+  "non-principal-silhouette": "outline from a tilted, non-principal direction; a rotated or mirrored copy of the correct silhouette would be the same opening, but this outline itself is a different shape",
 };
 
 const APERTURE_KIND_TEXT: Readonly<Record<string, string>> = {
@@ -118,18 +114,33 @@ const APERTURE_KIND_TEXT: Readonly<Record<string, string>> = {
   "concavity": "an added notch/concavity error",
 };
 
+/** Student-facing name for an internal feature id (never shown raw). */
+const featureLabel = (featureId: string): string => {
+  const known: Readonly<Record<string, string>> = {
+    boss: "the raised boss",
+    step: "the stepped shoulder",
+    notch: "the notch",
+    tab: "the protruding tab",
+    hole: "the through-hole",
+    pocket: "the recessed pocket",
+    wedge: "the wedge face",
+    rib: "the rib",
+  };
+  return known[featureId] ?? `the ${featureId.replace(/-\d+$/u, "").replaceAll("-", " ")} feature`;
+};
+
 const apertureExplanation = (question: Extract<AnyPatQuestion, { readonly type: "aperture" }>): string => {
   const facts = question.explanation.facts.map(({ featureId, effect }) => {
     const humanEffect = effect
       .replace(/^changes-silhouette:/u, "shapes the silhouette (")
       .replace(/^(.*\()([a-z0-9-]+)$/u, (_match, prefix: string, name: string) =>
         `${prefix}${name.replaceAll("-", " ")})`);
-    return `<strong>${escapeHtml(featureId)}</strong>: ${escapeHtml(humanEffect)}`;
+    return `<strong>${escapeHtml(featureLabel(featureId))}</strong>: ${escapeHtml(humanEffect)}`;
   });
   const wrong = wrongChoiceEntries(question, question.explanation.wrongChoices).map(([choiceId, reason]) => {
     const details = reason.details ?? {};
     const parts = [APERTURE_REASON_TEXT[reason.type] ?? titleCase(reason.type)];
-    if (reason.featureId !== undefined) parts.push(`feature ${reason.featureId}`);
+    if (reason.featureId !== undefined) parts.push(featureLabel(reason.featureId));
     if (typeof details.kind === "string") {
       parts.push(APERTURE_KIND_TEXT[details.kind] ?? details.kind.replaceAll("-", " "));
     }
@@ -155,11 +166,20 @@ const TFE_MUTATION_TEXT: Readonly<Record<string, string>> = {
   "dimension-change": "a dimension disagrees with the shared width/depth/height of the given views",
   "add-edge": "has an edge the solid does not produce in this view",
   "delete-edge": "is missing an edge the solid produces in this view",
+  "feature-kind-swap": "a hole is drawn as a raised boss (or a boss as a hole); the given views show the opposite",
+  "feature-swap": "two features have exchanged positions compared with the given views",
+  "feature-duplicate": "a feature is duplicated where the given views show a different feature (or none)",
+  "feature-flip-side": "a feature sits on the wrong side of the plate compared with the given views",
+  "feature-count-mismatch": "the number of features disagrees with the given views",
 };
 
 const tfeExplanation = (question: Extract<AnyPatQuestion, { readonly type: "view-recognition" }>): string => {
-  const facts = question.explanation.facts.map(({ axis, correspondence }) =>
-    `<strong>${escapeHtml(titleCase(axis))}</strong>: ${escapeHtml(correspondence)}`);
+  // Only correspondences involving the missing view help judge it; the
+  // third pairing is between the two given views and is omitted.
+  const facts = question.explanation.facts
+    .filter(({ correspondence }) => correspondence.includes(question.explanation.missingView))
+    .map(({ axis, correspondence }) =>
+      `<strong>${escapeHtml(titleCase(axis))}</strong>: ${escapeHtml(correspondence)}`);
   const wrong = wrongChoiceEntries(question, question.explanation.wrongChoices).map(([choiceId, mutation]) =>
     `<strong>${escapeHtml(choiceLetterForId(question, choiceId))}</strong>: ${escapeHtml(TFE_MUTATION_TEXT[mutation] ?? titleCase(mutation))}`);
   const given = question.prompt.givenViews.map(({ name }) => name.toUpperCase()).join(" and ");
@@ -181,25 +201,117 @@ const angleExplanation = (question: Extract<AnyPatQuestion, { readonly type: "an
   return `<p>Comparing the actual angular separations (arm length and orientation do not matter) gives <strong>${ascending}</strong> from smallest to largest.</p><h4>Measured angles</h4>${list(measured)}`;
 };
 
-const paperExplanation = (question: Extract<AnyPatQuestion, { readonly type: "paper-folding" }>): string => {
+type PaperQuestion = Extract<AnyPatQuestion, { readonly type: "paper-folding" }>;
+
+/** Fold described by its panel position and crease, never by internal id. */
+const foldLabel = (question: PaperQuestion, foldId: string): string => {
+  const index = question.prompt.folds.findIndex(({ id }) => id === foldId);
+  const fold = question.prompt.folds[index];
+  if (fold === undefined) return "the fold";
+  const [dx, dy] = fold.line.unitDirection;
+  const orientation = Math.abs(dx) > 0.9
+    ? "horizontal crease"
+    : Math.abs(dy) > 0.9
+      ? "vertical crease"
+      : "diagonal crease";
+  const kind = fold.kind === "peel-back"
+    ? "peel-back fold"
+    : fold.kind === "partial"
+      ? "partial fold"
+      : "fold";
+  return `${kind} ${index + 1} (the ${orientation})`;
+};
+
+const PAPER_MUTATION_TEXT: Readonly<Record<string, string>> = {
+  "omit-last-reflection": "one reflection is dropped while unfolding, so holes from the last fold never mirror across its crease",
+  "reverse-unfold-order": "the folds are undone in the wrong order, so reflections land in the wrong places",
+  "reverse-fold-order": "the folds are applied in reverse order before punching",
+  "omit-one-layer": "one pierced layer is forgotten, so one hole is missing",
+  "omit-two-layers": "two pierced layers are forgotten, so two holes are missing",
+  "omit-three-layers": "three pierced layers are forgotten, so three holes are missing",
+  "top-layer-only": "only the top layer's hole is kept; every layer beneath it is forgotten",
+  "bottom-layer-only": "only the bottom layer's hole is kept; every layer above it is forgotten",
+  "extra-layer-reflection": "a hole is reflected across a crease one extra time, inventing a hole no layer produces",
+  "extra-phantom-reflection": "the whole pattern is reflected across a crease and both copies kept, doubling holes",
+  "omit-punch": "one of the punches is ignored entirely",
+  "shifted-punch": "the punch is placed one cell away from where the figure shows it",
+  "punch-through-all-layers": "the punch is assumed to pierce every possible layer, inventing holes",
+  "wrong-global-symmetry": "the whole pattern is mirrored/rotated as a block instead of unfolding fold by fold",
+  "wrong-axis": "a reflection is taken across the perpendicular axis instead of the crease",
+  "omit-reflection": "one fold's reflection is dropped while unfolding",
+  "omit-fold": "one fold is skipped entirely before punching",
+  "wrong-moving-side": "a fold is made in the opposite direction, stacking the layers differently",
+  "swap-fold-order": "two folds are swapped, changing which layers stack together",
+  "omit-layer": "one pierced layer is forgotten, so one hole is missing",
+  "extra-layer": "an extra layer is invented, adding a hole no layer produces",
+  "partial-as-full": "a partial fold is treated as folding the whole sheet",
+  "peel-back-as-full": "a peel-back fold is treated as folding the whole sheet",
+};
+
+const paperMutationText = (mutation: string | undefined): string => {
+  if (mutation === undefined) return "does not match the unfolded hole pattern";
+  // Combined errors join families with "+"; suffixes after ":" name the
+  // specific fold/variant and are not shown to students.
+  return mutation.split("+").map((part) => {
+    const family = part.split(":")[0] ?? part;
+    return PAPER_MUTATION_TEXT[family]
+      ?? PAPER_MUTATION_TEXT[family.replace(/-(?:one|two|three)-layers?$/u, "-layers")]
+      ?? "the hole pattern does not match unfolding the folds in reverse";
+  }).join("; also, ");
+};
+
+const paperExplanation = (question: PaperQuestion): string => {
   const unfold = question.explanation.unfoldOrder.map((foldId, index) =>
-    `${index + 1}. Reverse <strong>${escapeHtml(foldId)}</strong>`);
-  const punches = Object.entries(question.explanation.punchLayers).map(([punchId, layers]) =>
-    `<strong>${escapeHtml(punchId)}</strong>: penetrates ${layers.length} layer${layers.length === 1 ? "" : "s"} (${layers.map(escapeHtml).join(", ")})`);
-  const holes = question.explanation.finalHoles.map((point) => escapeHtml(formatPoint2(point)));
-  return `<p>Undo the ${question.prompt.folds.length} fold${question.prompt.folds.length === 1 ? "" : "s"} in reverse order. Every punched layer reflects across each fold line that affected it (a punch on a fold line is mirror-completed into a full hole), producing ${holes.length} hole${holes.length === 1 ? "" : "s"} in the final pattern.</p>${
+    `${index + 1}. Reverse ${escapeHtml(foldLabel(question, foldId))}`);
+  const punches = Object.values(question.explanation.punchLayers).map((layers, index) => {
+    const point = question.prompt.punches[index];
+    const where = point === undefined
+      ? ""
+      : ` at column ${formatNumber(point[0])}, row ${formatNumber(point[1])} of the folded stack`;
+    return `<strong>Punch ${index + 1}</strong>${where}: penetrates ${layers.length} layer${layers.length === 1 ? "" : "s"}`;
+  });
+  const holes = question.explanation.finalHoles.map(([x, y]) =>
+    `column ${formatNumber(x)}, row ${formatNumber(y)}`);
+  const hasHalfHole = question.prompt.punches.some((point) =>
+    question.prompt.folds.some(({ line }) => {
+      const [px, py] = point;
+      const [lx, ly] = line.point;
+      const [dx, dy] = line.unitDirection;
+      return Math.abs((px - lx) * dy - (py - ly) * dx) < 1e-9;
+    }));
+  const halfHoleSentence = hasHalfHole
+    ? " One punch sits on a fold line: only a half-circle is punched while folded, and unfolding mirror-completes it into a full round hole."
+    : "";
+  const wrong = question.choices.flatMap((choice, index) =>
+    index === question.correctChoiceIndex
+      ? []
+      : [`<strong>${answerLetter(index)}</strong>: ${escapeHtml(paperMutationText(choice.mutation))}`]);
+  return `<p>Undo the ${question.prompt.folds.length} fold${question.prompt.folds.length === 1 ? "" : "s"} in reverse order. Every punched layer reflects across each fold line that affected it, producing ${holes.length} hole${holes.length === 1 ? "" : "s"} in the final pattern (positions below are grid units from the top-left corner).${halfHoleSentence}</p>${
     unfold.length === 0 ? "" : `<h4>Reverse-unfold order</h4>${list(unfold)}`
   }${punches.length === 0 ? "" : `<h4>Punch depth</h4>${list(punches)}`
-  }${holes.length === 0 ? "" : `<h4>Final hole centers</h4>${list(holes)}`}`;
+  }${holes.length === 0 ? "" : `<h4>Final hole centers</h4>${list(holes)}`
+  }${wrong.length === 0 ? "" : `<h4>Why the distractors fail</h4>${list(wrong)}`}`;
 };
 
 const cubeExplanation = (question: Extract<AnyPatQuestion, { readonly type: "cube-counting" }>): string => {
-  const cubes = question.explanation.matchingCubes.map((cube) => escapeHtml(formatPoint3(cube)));
+  const cubes = question.prompt.figure.cubes;
+  const minX = Math.min(...cubes.map(({ x }) => x));
+  const minY = Math.min(...cubes.map(({ y }) => y));
+  const maxZ = Math.max(...cubes.map(({ z }) => z));
+  const describe = ({ x, y, z }: { readonly x: number; readonly y: number; readonly z: number }): string => {
+    const layer = z === 0
+      ? "bottom layer"
+      : z === maxZ && maxZ > 0
+        ? `top layer (layer ${z + 1})`
+        : `layer ${z + 1} from the bottom`;
+    return `${layer}, column ${x - minX + 1} from the left, row ${y - minY + 1} from the front`;
+  };
+  const matching = question.explanation.matchingCubes.map((cube) => escapeHtml(describe(cube)));
   const sides = question.explanation.targetPaintedFaces;
-  const total = question.prompt.figure.cubes.length;
+  const total = cubes.length;
   const floating = question.prompt.figure.floatingCount;
-  return `<p>The figure contains ${total} cube${total === 1 ? "" : "s"}${floating > 0 ? ` (including ${floating} floating, side-supported cube${floating === 1 ? "" : "s"})` : ""}. Under the rule that every exposed face except a cube's bottom face is painted, <strong>${question.explanation.count}</strong> of them ha${question.explanation.count === 1 ? "s" : "ve"} exactly ${sides} painted face${sides === 1 ? "" : "s"}.</p>${
-    cubes.length === 0 ? "" : `<h4>Matching cube coordinates</h4>${list(cubes)}`
+  return `<p>The figure contains ${total} cube${total === 1 ? "" : "s"}${floating > 0 ? ` (including ${floating} floating, side-supported cube${floating === 1 ? "" : "s"})` : ""}. Every exposed face is painted except the bottom the figure rests on — a floating cube's exposed underside counts as painted. <strong>${question.explanation.count}</strong> cube${question.explanation.count === 1 ? "" : "s"} ha${question.explanation.count === 1 ? "s" : "ve"} exactly ${sides} painted face${sides === 1 ? "" : "s"}.</p>${
+    matching.length === 0 ? "" : `<h4>Matching cubes (columns left-to-right, rows front-to-back)</h4>${list(matching)}`
   }`;
 };
 
@@ -225,6 +337,7 @@ const formMutationText = (
   question: FormQuestion,
   mutation: string | undefined,
   patternByFace: ReadonlyMap<string, FacePattern>,
+  faceLabel: (faceId: string) => string,
 ): string => {
   if (mutation === undefined) {
     return "does not fold into the solid the net produces";
@@ -236,7 +349,7 @@ const formMutationText = (
   if (rotated?.[1] !== undefined && rotated[2] !== undefined) {
     const pattern = patternByFace.get(rotated[1]);
     const patternText = pattern === undefined ? "pattern" : facePatternText(pattern);
-    return `the ${patternText} on face ${rotated[1]} is rotated by ${rotated[2]} step${rotated[2] === "1" ? "" : "s"} from the orientation folding produces`;
+    return `the ${patternText} on ${faceLabel(rotated[1])} is rotated by ${rotated[2]} step${rotated[2] === "1" ? "" : "s"} from the orientation folding produces`;
   }
   if (mutation.startsWith("pattern-adjacency-")) {
     const rest = mutation.slice("pattern-adjacency-".length);
@@ -245,7 +358,7 @@ const formMutationText = (
     const first = faceIds.find((id) => rest.startsWith(`${id}-`));
     const second = first === undefined ? undefined : rest.slice(first.length + 1);
     if (first !== undefined && second !== undefined && faceIds.includes(second)) {
-      return `the patterns of faces ${first} and ${second} are swapped/moved, so the marked faces sit on the wrong faces of the solid`;
+      return `the patterns of ${faceLabel(first)} and ${faceLabel(second)} are swapped/moved, so the marked faces sit on the wrong faces of the solid`;
     }
     return "marked patterns sit on the wrong faces of the solid";
   }
@@ -262,16 +375,37 @@ const formMutationText = (
 const formExplanation = (question: FormQuestion): string => {
   const patternByFace = new Map<string, FacePattern>();
   const sidesByFace = new Map<string, number>();
+  const centroidByFace = new Map<string, readonly [number, number]>();
   for (const face of question.prompt.net.faces) {
     sidesByFace.set(face.faceId, face.polygon.length);
     if (face.pattern !== undefined) patternByFace.set(face.faceId, face.pattern);
+    const count = Math.max(1, face.polygon.length);
+    centroidByFace.set(face.faceId, [
+      face.polygon.reduce((sum, [x]) => sum + x, 0) / count,
+      face.polygon.reduce((sum, [, y]) => sum + y, 0) / count,
+    ]);
   }
-  const marked = question.explanation.markedFaces.map((faceId) => {
+  const centroids = [...centroidByFace.values()];
+  const midX = centroids.length === 0 ? 0
+    : (Math.min(...centroids.map(([x]) => x)) + Math.max(...centroids.map(([x]) => x))) / 2;
+  const midY = centroids.length === 0 ? 0
+    : (Math.min(...centroids.map(([, y]) => y)) + Math.max(...centroids.map(([, y]) => y))) / 2;
+  // Student-facing face description: pattern + shape + where it sits in
+  // the printed net. Internal face ids never appear.
+  const faceLabel = (faceId: string): string => {
     const pattern = patternByFace.get(faceId);
     const sides = sidesByFace.get(faceId);
-    const shape = sides === undefined ? "" : ` (${sides}-sided face)`;
-    return `<strong>${escapeHtml(faceId)}</strong>${shape}: ${escapeHtml(pattern === undefined ? "marked" : facePatternText(pattern))}`;
-  });
+    const shape = sides === undefined ? "face" : `${sides}-sided face`;
+    const centroid = centroidByFace.get(faceId);
+    const position = centroid === undefined
+      ? ""
+      : ` in the ${centroid[1] <= midY ? "upper" : "lower"}-${centroid[0] <= midX ? "left" : "right"} of the net`;
+    return pattern === undefined
+      ? `the unmarked ${shape}${position}`
+      : `the ${shape} with ${facePatternText(pattern)}${position}`;
+  };
+  const marked = question.explanation.markedFaces.map((faceId) =>
+    `<strong>${escapeHtml(faceLabel(faceId))}</strong>`);
   const markedSet = new Set(question.explanation.markedFaces);
   const neighbours = new Map<string, string[]>();
   for (const { faceA, faceB } of question.explanation.adjacency) {
@@ -279,11 +413,11 @@ const formExplanation = (question: FormQuestion): string => {
     if (markedSet.has(faceB)) neighbours.set(faceB, [...(neighbours.get(faceB) ?? []), faceA]);
   }
   const adjacency = [...neighbours.entries()].map(([faceId, touching]) =>
-    `<strong>${escapeHtml(faceId)}</strong> touches ${touching.map(escapeHtml).join(", ")}`);
+    `<strong>${escapeHtml(faceLabel(faceId))}</strong> touches ${touching.map((id) => escapeHtml(faceLabel(id))).join("; ")}`);
   const wrong = question.choices.flatMap((choice, index) =>
     index === question.correctChoiceIndex
       ? []
-      : [`<strong>${answerLetter(index)}</strong>: ${escapeHtml(formMutationText(question, choice.mutation, patternByFace))}`]);
+      : [`<strong>${answerLetter(index)}</strong>: ${escapeHtml(formMutationText(question, choice.mutation, patternByFace, faceLabel))}`]);
   const intro = marked.length === 0
     ? "The net carries no face markings, so the correct solid is decided by face shapes, adjacency, and chirality alone."
     : `Folding the net carries each marking rigidly with its face: the correct solid keeps all ${marked.length} marked face${marked.length === 1 ? "" : "s"} on the right faces, with pattern orientation and chirality unchanged.`;

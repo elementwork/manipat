@@ -80,13 +80,13 @@ describe("batch 5 TFE difficulty contract", () => {
     expect(metrics.hiddenLineRatio).toBe(0);
   });
 
-  it("candidate pool constructs all eight mutation kinds", async () => {
+  it("candidate pool constructs all twelve mutation kinds", async () => {
     const generator = await createTfeGenerator();
     const kinds = new Set<string>();
-    for (let index = 0; index < 40 && kinds.size < 8; index += 1) {
+    for (let index = 0; index < 60 && kinds.size < 12; index += 1) {
       let question;
       try {
-        question = generator.generate(`batch5-kinds-${index}`, 1);
+        question = generator.generate(`batch5-kinds-${index}`, 5);
       } catch {
         continue;
       }
@@ -94,7 +94,7 @@ describe("batch 5 TFE difficulty contract", () => {
       const candidates = tfeDistractorCandidates(
         correct,
         { givenViews: question.prompt.givenViews, missingView: question.prompt.missingView },
-        { difficulty: 1 },
+        { difficulty: 5 },
       );
       for (const candidate of candidates) kinds.add(candidate.mutation);
     }
@@ -107,6 +107,10 @@ describe("batch 5 TFE difficulty contract", () => {
       "dimension-change",
       "add-edge",
       "delete-edge",
+      "feature-kind-swap",
+      "feature-swap",
+      "feature-duplicate",
+      "feature-flip-side",
     ]));
   }, 120_000);
 
@@ -152,7 +156,8 @@ describe("batch 5 TFE distributions (small sample)", () => {
       byBand.get(band)!.map((question) =>
         question.metadata.difficultyComponents as TfeDifficultyComponents);
 
-    // All eight mutation kinds are really produced across the bands.
+    // Mutation kinds are really produced across the bands, including
+    // the semantic feature family at the top bands.
     const allMutations = new Set<string>();
     for (const band of BANDS) {
       for (const question of byBand.get(band)!) {
@@ -161,7 +166,8 @@ describe("batch 5 TFE distributions (small sample)", () => {
         }
       }
     }
-    expect(allMutations.size).toBe(8);
+    expect(allMutations.size).toBeGreaterThanOrEqual(10);
+    expect([...allMutations].some((kind) => kind.startsWith("feature-"))).toBe(true);
 
     for (const band of BANDS) {
       for (const question of byBand.get(band)!) {
@@ -204,6 +210,10 @@ describe("batch 5 TFE distributions (small sample)", () => {
     // Band 1 still tests hidden lines often, and the top band almost
     // always; logical line density stays controlled at band 5.
     expect(hiddenPresentRate(1)).toBeGreaterThanOrEqual(0.4);
+    // Re-audit P2-11: band-1 given views demonstrate dashed lines.
+    const givenHiddenRate = mean(byBand.get(1)!.map((question) =>
+      question.prompt.givenViews.some(({ view }) => view.hidden.length > 0) ? 1 : 0));
+    expect(givenHiddenRate).toBeGreaterThanOrEqual(0.9);
     expect(hiddenPresentRate(5)).toBeGreaterThan(hiddenPresentRate(1));
     expect(logicalMedian(5)).toBeLessThanOrEqual(15);
     expect(logicalMedian(1)).toBeLessThanOrEqual(logicalMedian(5));

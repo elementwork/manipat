@@ -1,11 +1,15 @@
 import {
   canonicalStringify,
+  ENGINE_VERSION,
+  QUESTION_SCHEMA_VERSION,
   createRandomSource,
   fingerprint64,
   type JsonValue,
   type RandomSource,
   type Vec2,
   type Vec3,
+  deriveDifficultyScore,
+  difficultyRamp,
 } from "@manipat/core";
 import {
   canonicalizeSilhouette,
@@ -59,9 +63,6 @@ import {
 } from "./types.js";
 import { apertureCanContain, solveApertureWithKernel } from "./solver.js";
 import { validateApertureQuestion } from "./validator.js";
-
-const clamp = (value: number, minimum: number, maximum: number): number =>
-  Math.min(maximum, Math.max(minimum, value));
 
 // Base pictorial camera (azimuth spin 0): camera in the (-X,-Y,+Z) octant,
 // positive Z maps to screen-up, so tiered objects read as broad/heavy at the
@@ -476,15 +477,17 @@ const difficultyFor = (
     0,
   );
   const complexity = projectionComplexity(silhouette);
-  const raw = requestedBand * 8
-    + featureCount * 2
-    + Math.min(complexity, 24) * 0.5
-    + medianSimilarity * 18
-    + Math.max(0, 30 - medianPerturbationPct) * 0.35
-    + (inversion ? 2 : 0);
+  // Score derived from measured components only; the requested band is
+  // the contract label, not a score term (re-audit P2-15).
+  const score = deriveDifficultyScore([
+    { value: difficultyRamp(featureCount, 0, 4) },
+    { value: difficultyRamp(complexity, 0, 24) },
+    { value: medianSimilarity, weight: 2 },
+    { value: 1 - difficultyRamp(medianPerturbationPct, 0, 30) },
+    { value: inversion ? 1 : 0 },
+  ]);
   return {
-    raw,
-    normalized: clamp(raw / 90, 0, 1),
+    ...score,
     band: requestedBand,
     components: {
       requestedBand,
@@ -835,7 +838,8 @@ export class ApertureGenerator {
     };
     const baseQuestion: ApertureQuestion = {
       id: questionId,
-      engineVersion: "0.1.0",
+      engineVersion: ENGINE_VERSION,
+      schemaVersion: QUESTION_SCHEMA_VERSION,
       type: "aperture",
       seed,
       templateId: objectTemplate.id,

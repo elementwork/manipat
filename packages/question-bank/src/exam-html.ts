@@ -1,4 +1,9 @@
-import { canonicalStringify, type JsonValue, type PatQuestionType } from "@manipat/core";
+import {
+  QUESTION_SCHEMA_VERSION,
+  canonicalStringify,
+  type JsonValue,
+  type PatQuestionType,
+} from "@manipat/core";
 import { ConfigurationError } from "./errors.js";
 import type { AnyPatQuestion } from "./types.js";
 
@@ -35,6 +40,8 @@ export interface ExamHtmlOptions {
   readonly profile: string;
   readonly difficulty: string;
   readonly engineVersion: string;
+  /** Canonical question schema; defaults to the current version. */
+  readonly schemaVersion?: number;
   readonly cliVersion: string;
   readonly requestedCategoryCounts: Readonly<Partial<Record<PatQuestionType, number>>>;
   readonly acceptedCategoryCounts: Readonly<Record<string, number>>;
@@ -368,7 +375,10 @@ const cubeGroup = (
 ): string => {
   const first = questions[0];
   if (first === undefined) return "";
-  const figure = positionedSvg(first.prompt.figure.svg, 12, 20, 350, 300);
+  // One figure may carry up to four questions; the group box grows
+  // with the row count so the fourth row is never clipped.
+  const height = Math.max(330, 54 + (questions.length - 1) * 86 + 62);
+  const figure = positionedSvg(first.prompt.figure.svg, 12, 20, 350, height - 30);
   const rows = questions.map((question, index) => {
     const number = numberById.get(question.id) ?? 0;
     const sides = question.prompt.targetPaintedFaces;
@@ -377,8 +387,12 @@ const cubeGroup = (
     const choices = question.choices.map((choice, choiceIndex) => `${answerLetter(choiceIndex)}) ${choice}`).join("     ");
     return `${svgText(390, y, `${number}. How many cubes have exactly ${sides} ${sideWord} painted?`, 15, "start", "700")}${svgText(410, y + 35, choices, 14)}`;
   }).join("");
-  return `<article class="cube-figure-group"><svg aria-label="Cube counting shared figure" class="cube-group-svg" role="img" viewBox="0 0 1225 330" xmlns="http://www.w3.org/2000/svg"><rect fill="#fff" height="328" stroke="#222" stroke-width="1.25" width="1223" x="1" y="1"/>${figure}${rows}</svg></article>`;
+  const heightInches = (2.28 * height / 330).toFixed(2);
+  return `<article class="cube-figure-group" style="height:${heightInches}in"><svg aria-label="Cube counting shared figure" class="cube-group-svg" role="img" viewBox="0 0 1225 ${height}" xmlns="http://www.w3.org/2000/svg"><rect fill="#fff" height="${height - 2}" stroke="#222" stroke-width="1.25" width="1223" x="1" y="1"/>${figure}${rows}</svg></article>`;
 };
+
+const cubeGroupHeightInches = (questionCount: number): number =>
+  2.28 * Math.max(330, 54 + (questionCount - 1) * 86 + 62) / 330;
 
 const cubeSectionPages = (
   questions: readonly Extract<AnyPatQuestion, { readonly type: "cube-counting" }>[],
@@ -390,7 +404,22 @@ const cubeSectionPages = (
     if (last !== undefined && last[0]?.prompt.figure.id === question.prompt.figure.id) last.push(question);
     else byFigure.push([question]);
   }
-  const pages = chunk(byFigure, 4);
+  // Paginate by accumulated group height (four-question groups are
+  // taller) so a page never overflows its printable area.
+  const pages: Array<typeof byFigure> = [];
+  let page: typeof byFigure = [];
+  let pageHeight = 0;
+  for (const group of byFigure) {
+    const groupHeight = cubeGroupHeightInches(group.length) + 0.06;
+    if (page.length > 0 && pageHeight + groupHeight > 9.6) {
+      pages.push(page);
+      page = [];
+      pageHeight = 0;
+    }
+    page.push(group);
+    pageHeight += groupHeight;
+  }
+  if (page.length > 0) pages.push(page);
   return pages.map((groups, pageIndex) => `<section class="exam-page category-cube-counting">${pageHeader("cube-counting", pageIndex, pages.length)}<div class="cube-stack">${groups.map((group) => cubeGroup(group, numberById)).join("")}</div></section>`).join("");
 };
 
@@ -635,6 +664,7 @@ export const renderExamHtml = (
     profile: options.profile,
     difficulty: options.difficulty,
     engineVersion: options.engineVersion,
+    schemaVersion: options.schemaVersion ?? QUESTION_SCHEMA_VERSION,
     cliVersion: options.cliVersion,
     requestedCategoryCounts: options.requestedCategoryCounts,
     acceptedCategoryCounts: options.acceptedCategoryCounts,
