@@ -21,7 +21,9 @@ bumps and the canonical question schema becomes **2**
   partial/peel-back folds, half-holes, floating cubes), difficulty-band
   rebuild with distractor-similarity control and a 32-cube cap, semantic
   dedup and transactional batch generation, readable goldens, angle
-  arm-length independence, seed-free default output filename,
+  arm-length independence, stripped `--solutions none` student export
+  (answers/seed/answer-bearing `data-*` removed; `key`/`full` embed
+  canonical data), seed-free default output filename,
   floating-cube underside painting (only the ground-resting bottom is
   unpainted; edge/corner-only cube connections are illegal), semantic
   TFE distractors, dedup relaxation switches for low-difficulty

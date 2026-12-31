@@ -7,6 +7,18 @@
 **Secondary references:** BohrPrep and Erudition PAT pages supplied in `links.md`  
 **Purpose:** Define the content contract, visual grammar, page layout, item sequence, answer-choice conventions, validation rules, full-set assembly rules, and QA requirements for generating an original 90-question PAT mock exam.
 
+> **Status vs. implementation:** this document is the format/layout
+> contract. Its kernel and package-ownership proposals (§12.5, §13.5,
+> §14.4, §15.5, §16.4, §17.5, §40, §51) are a **historical scheme** from
+> research time; the implemented architecture is defined by
+> `implementation_spec.md` (§4 repository structure, §3.1 Manifold as the
+> sole 3D geometry kernel), which wins wherever the two disagree.
+> Version/legacy rule (one line): questions carry `engineVersion`
+> (current 0.2.0) + `schemaVersion` (current 2) +
+> `metadata.difficultyComponents`, and every category validator uniformly
+> rejects stored questions from an older engine/schema — regenerate them
+> (implementation_spec §23.3).
+
 ---
 
 # 0. Executive Build Contract
@@ -577,7 +589,10 @@ Core rules:
 - object and aperture use the same scale;
 - hidden geometry has no arbitrary irregularities;
 - symmetric hidden indentations are treated symmetrically;
-- exactly one answer is correct.
+- exactly one answer is correct;
+- in-plane rotation and mirror/inverse variants of the correct silhouette
+  are equivalent correct openings and must never be used as distractors
+  (owner decision 2026-12-30; implementation_spec §16.3).
 
 ---
 
@@ -622,8 +637,12 @@ Aperture:
 
 ## 12.5 Generator kernel
 
+Historical scheme (superseded — see the status note at the top; the
+implemented kernel is Manifold, the sole 3D geometry kernel, per
+implementation_spec §3.1/§4):
+
 ```text
-JSCAD GeometryKernel3D
+[historical] JSCAD GeometryKernel3D
 +
 custom axonometric SVG renderer
 +
@@ -649,7 +668,7 @@ notch omitted
 notch misplaced
 wrong slope
 wrong relative proportions
-mirror-like trap
+local feature mirrored within the outline (a whole-silhouette rotation/mirror is equivalent to the correct opening — never a distractor; §12.2)
 plausible wrong projection
 ```
 
@@ -771,30 +790,35 @@ Alternatively, on smaller screens:
 
 Never use perspective.
 
-Canonical mapping:
+Canonical mapping, with signs fixed (implementation_spec §5.1; world axes
++X right, +Y depth/back, +Z up, right-handed). `viewDirection` is the
+direction the camera looks; every frame is right-handed:
+`imageRight × imageUp = −viewDirection`.
 
 ```text
-TOP:
-  screen = X,Y
-  depth  = Z
-
-FRONT:
-  screen = X,Z
-  depth  = Y
-
-END:
-  screen = Y,Z
-  depth  = X
+FRONT: camera at −Y (front side), viewDirection = [0,+1,0] (toward back)
+       imageRight = +X, imageUp = +Z     screen = (X, Z), depth = Y
+TOP:   camera at +Z, viewDirection = [0,0,−1]
+       imageRight = +X, imageUp = +Y     screen = (X, Y), depth = Z
+END:   camera at +X (right side), viewDirection = [−1,0,0]
+       imageRight = +Y, imageUp = +Z     screen = (Y, Z), depth = X
 ```
 
-Maintain a fixed handedness and test it with golden fixtures.
+END is the right-side view. This handedness is final: the earlier FRONT
+reading (view along −Y with +X drawn right) was left-handed — visibility
+computed from the back while drawn from the front — and was corrected
+2026-12-30; do not reintroduce it. Lock it with golden fixtures
+(`packages/geometry/test/front-frame.test.ts`).
 
 ---
 
 ## 13.5 Generator kernel
 
+Historical scheme (superseded — implemented kernel is Manifold, the sole
+3D geometry kernel, per implementation_spec §3.1/§4):
+
 ```text
-JSCAD GeometryKernel3D
+[historical] JSCAD GeometryKernel3D
 +
 topology extractor
 +
@@ -909,10 +933,10 @@ D) 4-2-1-3
 ```text
 custom deterministic SVG
 +
-Flatten.js optional geometry helpers
+[historical] Flatten.js optional geometry helpers (not a dependency)
 ```
 
-No 3D kernel is required.
+No 3D kernel is required. (Historical-scheme note: where a kernel is named elsewhere in this document, the implemented architecture in implementation_spec.md governs — Manifold is the sole 3D geometry kernel.)
 
 ---
 
@@ -1034,7 +1058,13 @@ Drawing conventions:
 - final frame shows one or more hole punches;
 - a punch penetrates all paper layers at that location;
 - answer choices show hole locations on the unfolded square;
-- exactly one pattern is correct.
+- exactly one pattern is correct;
+- half-hole rule (owner decision 2026-12-30): a punch may sit on a fold
+  line / folded edge, so only a half-circle is punched while folded;
+  unfolding mirror-completes it into a **complete round hole**. The final
+  answer pattern contains complete holes only, never half-holes, and a
+  completed hole may fall between grid points (not only on 4×4 grid
+  centers).
 
 Official examples use the familiar **4×4 hole-position grid** for answer display.
 
@@ -1073,8 +1103,11 @@ Use consistent semantics throughout the bank.
 
 ## 15.5 Generator kernel
 
+Historical scheme (superseded — see implementation_spec.md §4/§19 for the
+implemented paper-layer engine; no Flatten.js dependency):
+
 ```text
-Flatten.js GeometryKernel2D
+[historical] Flatten.js GeometryKernel2D
 +
 custom paper-layer engine
 +
@@ -1154,7 +1187,7 @@ This is generator balancing, not an official count.
 
 Correct answer:
 - unfold penetrated layers through inverse fold history;
-- normalize resulting hole coordinates to 4×4 answer grid positions when using grid-constrained generation.
+- normalize resulting hole coordinates to 4×4 answer grid positions when using grid-constrained generation; completed half-hole punches (§15.2) may land between grid points and stay complete round holes — do not snap them onto grid centers or render them as half-holes.
 
 Distractors:
 
@@ -1181,6 +1214,9 @@ layer coverage is exact
 punch intersects at least one layer
 correct punch count matches layer topology
 holes remain within original paper
+completed holes are complete round holes (a folded half-punch
+mirror-completes on unfolding; final pattern has no half-holes, and
+completed holes may fall between grid points)
 five choices unique
 one exact answer
 ```
@@ -1242,10 +1278,15 @@ Desktop:
 
 ## 16.4 Generator kernel
 
+Historical scheme (superseded — implemented truth engine is the integer
+voxel model in `packages/pat-cube-counting`, per implementation_spec
+§4/§20; Manifold is the sole 3D geometry kernel where a solid kernel is
+needed):
+
 Truth engine:
 
 ```text
-custom integer voxel kernel
+custom integer voxel model (implemented)
 ```
 
 Rendering:
@@ -1290,12 +1331,17 @@ interface CubeExposure {
   exposedFront: boolean;
   exposedBack: boolean;
   exposedTop: boolean;
-  exposedBottom: false;
+  exposedBottom: boolean;
   paintedCount: 1 | 2 | 3 | 4 | 5;
 }
 ```
 
-`exposedBottom` remains unpainted due to the ground rule.
+`exposedBottom` is whether the cube's underside has no cube beneath it.
+Only the **ground-resting bottom** (z = 0, resting on the ground) is
+unpainted; a floating cube's exposed underside **is painted** (owner
+decision 2026-12-30). Painted count = exposed faces minus 1 only when
+z = 0. A figure holds at most **32 cubes** total (hard cap, any
+difficulty; implementation_spec §20).
 
 ---
 
@@ -1324,15 +1370,18 @@ Secondary prep guidance refers to “associated problems” for a structure, and
 
 Because the ADA public instruction sample does not prescribe a fixed reuse count, make this configurable.
 
-Recommended mock profile:
+Recommended mock profile (one figure carries up to 4 questions):
+
+```text
+4 + 4 + 4 + 3 questions over 4 structures = 15 questions
+```
+
+Alternate allowed profiles (never more than 4 questions per figure;
+step down 4 → 3 with a recorded reason when a figure offers fewer
+non-zero painted-face categories):
 
 ```text
 5 structures × 3 questions each = 15 questions
-```
-
-Alternate allowed profiles:
-
-```text
 6 structures with 2–3 questions each
 4 structures with 3–4 questions each
 ```
@@ -1372,8 +1421,11 @@ Never make `0` the correct answer.
 
 ```text
 every elevated cube is intentionally supported or intentionally allowed by explicit visible-floating-cube policy
-all cubes connected when grammar requires connectivity
-painted counts computed from adjacency
+all cubes connected face-to-face when grammar requires connectivity
+(edge-only/corner-only contact is illegal)
+figure total ≤ 32 cubes (hard cap)
+painted counts computed from adjacency (only the ground-resting bottom
+unpainted; a floating underside is painted)
 only the ground-resting bottom is unpainted; a floating cube's exposed underside IS painted (owner decision 2026-12-30 per ADA instructions + DAT Bootcamp/eruditionprep); edge-only/corner-only contact is illegal
 correct count > 0
 answer set contains exactly one correct count
@@ -1452,7 +1504,11 @@ custom/Three.js debug renderer
 SVG production renderer
 ```
 
-Use JSCAD only when useful for generating/rendering the resulting closed polyhedron.
+Historical scheme: JSCAD was proposed here only as an aid for
+generating/rendering the resulting closed polyhedron. It is superseded —
+the implemented architecture (implementation_spec.md §4/§21) uses the
+face-adjacency/hinge model with Manifold as the sole 3D geometry kernel
+where a solid kernel is needed.
 
 The core truth should be a **face adjacency + hinge topology model**, since this question type asks whether a specific net folds into a given arrangement.
 
@@ -1952,54 +2008,72 @@ Never weaken validators to hit a target count.
 
 # 27. Duplicate Detection
 
-Per-category fingerprints:
+Semantic duplicate detection as implemented
+(`packages/question-bank/src/semantic-dedup.ts`; implementation_spec
+§23.3). Default mode is `--dedup near`: exact and near duplicates are
+both rejected. `--dedup exact` admits near duplicates; `--dedup off`
+admits repeats (duplicate ids still rejected). `--near-threshold <0..1>`
+scales every per-type near threshold (1 = calibrated radius, 0 =
+exact-only) and only applies with `--dedup near`.
+
+Per-category semantic fingerprints (canonical key = exact identity;
+distance + threshold = near identity):
 
 ### Apertures
 
 ```text
-CSG grammar
-normalized dimensions
-canonical projection hashes
-feature graph
+correct choice's silhouette, canonicalized over translation, uniform
+scale, arbitrary rotation and mirror (mirror/rotation variants are
+equivalent correct openings); distance = Hausdorff distance between
+RMS-normalized vertex sets; threshold 0.01
 ```
 
 ### TFE
 
 ```text
-top/front/end normalized line graph hashes
-semantic feature graph
+two given views + correct missing view, segment sets normalized by
+translation and uniform scale (rotation/mirror are NOT equivalences;
+a different missing view is a different question);
+distance = max matched segment-endpoint deviation; threshold 0.005
 ```
 
 ### Angle
 
 ```text
-sorted angle values
-orientation signature
-arm-length ratios
+sorted multiset of the four angle measures only — vertex position, ray
+rotation and arm lengths are presentation and ignored;
+distance = max |Δ| between sorted angle lists; threshold 0.05 degrees
 ```
 
 ### Paper Folding
 
 ```text
-fold transform sequence
-layer topology
-final punch set
+fold sequence (line canonicalized), punch set and final hole set,
+normalized by sheet size and canonicalized over the 8 dihedral
+transforms; distance = max hole/punch/fold deviation; threshold 0.01
 ```
 
 ### Cube Counting
 
 ```text
-canonicalized voxel occupancy under allowed rotations/reflections
-painted-face histogram
+voxel set canonicalized over the 24 proper rotations + translation,
+together with targetPaintedFaces (same figure, different target = a
+different question). Mirror images are NOT exact-equivalent (chirality
+is real): a mirrored structure has distance 0 and counts as a
+near-duplicate only, never as semantically identical.
+Distance = minimum voxel symmetric difference; threshold 2 cubes
 ```
 
 ### Spatial Relations
 
 ```text
-face adjacency graph
-net topology
-face marking signature
-folded solid graph
+prompt solid + face patterns, independent of net layout, canonicalized
+over right-handed frames (rotation/translation/uniform scale and
+relabeling invariant), but NOT under mirror: a mirrored solid is a
+different, wrong solid — distance 0, so it counts as a near-duplicate
+only, never as semantically identical.
+Distance = max relative deviation of sorted pairwise vertex distances,
+gated to infinity when the pattern assignment differs; threshold 0.005
 ```
 
 ---
@@ -2191,7 +2265,7 @@ Recommended:
 - [ ] Correct silhouette derives from geometry
 - [ ] Object may be oriented before insertion
 - [ ] Straight-path fit
-- [ ] Exactly one aperture fits
+- [ ] Exactly one aperture fits (rotation/mirror variants of the correct silhouette are equivalent and must not appear as distractors)
 - [ ] Distractors differ materially
 - [ ] No ambiguous near-fit
 - [ ] Hidden geometry obeys grammar assumptions
@@ -2237,7 +2311,7 @@ Recommended:
 - [ ] final punch visible
 - [ ] punch applies through all covered layers
 - [ ] folded paper stays within original square
-- [ ] five final 4×4 patterns
+- [ ] five final patterns (completed holes are complete round holes; a folded half-punch mirror-completes on unfolding, and completed holes may fall between 4×4 grid points)
 - [ ] black dots indicate final holes
 - [ ] one exact answer
 
@@ -2247,7 +2321,8 @@ Recommended:
 
 - [ ] Equal-size cubes
 - [ ] Voxel truth complete
-- [ ] Bottom is unpainted
+- [ ] Only the ground-resting bottom is unpainted; a floating cube's exposed underside is painted
+- [ ] Figure total ≤ 32 cubes
 - [ ] Contact faces unpainted
 - [ ] Exposed faces painted
 - [ ] Hidden support cubes explicit
@@ -2273,6 +2348,13 @@ Recommended:
 ---
 
 # 40. Recommended Package Ownership
+
+> **Historical scheme — superseded.** The package tree below is the
+> research-time proposal. The implemented packages are those in
+> implementation_spec.md §4 (`core`, `geometry` with Manifold as the sole
+> 3D geometry kernel, `object-generator`, `svg`, `renderer-three`,
+> `pat-*`, `question-bank`, `cli`, plus `runtime/`), which governs
+> wherever this section disagrees.
 
 ```text
 packages/
@@ -2612,7 +2694,7 @@ Source:
 Useful findings:
 - equal cubes;
 - painted exposed faces;
-- bottom not painted;
+- bottom not painted — read as the ground-resting bottom only; a floating cube's exposed underside is painted (owner decision 2026-12-30, §16.5);
 - hidden supporting cubes;
 - tally-table interpretation reinforces a per-cube truth model.
 
@@ -2700,7 +2782,7 @@ Source:
 Useful findings:
 - items 61–75;
 - painted/exposed equivalence;
-- bottom unpainted;
+- bottom unpainted — the ground-resting bottom only; a floating underside is painted (§16.5);
 - hidden support cubes;
 - zero is excluded as a correct response under the published rules;
 - prep text discusses understanding a structure before “associated problems,” supporting configurable structure reuse.
@@ -2771,7 +2853,7 @@ Used for:
 
 Treat this document as the **format/layout contract** for the PAT exam generator.
 
-The canonical production architecture is:
+The historical (research-time) production architecture was:
 
 ```text
                      FULL PAT EXAM GENERATOR
@@ -2803,7 +2885,9 @@ The canonical production architecture is:
                   90-ITEM RELEASED MOCK
 ```
 
-The generator must prioritize:
+Superseded by the implemented architecture in implementation_spec.md
+(§4; Manifold the sole 3D geometry kernel). The generator must
+prioritize:
 
 ```text
 geometric truth

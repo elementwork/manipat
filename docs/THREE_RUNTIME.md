@@ -5,7 +5,9 @@ ManipAT keeps the canonical printable PAT exam separate from interactive learnin
 The same persisted question data can now drive two interactive delivery modes:
 
 - **Development / debug viewer** — localhost ES-module server for coding and browser inspection.
-- **Portable viewer** — one self-contained interactive HTML file that can be opened directly from the filesystem.
+- **Portable study exam** — the canonical exam plus screen-only Study Tools (Check Answer / Show Explanation / Interactive Hint) in one self-contained HTML file that can be opened directly from the filesystem (see [`PORTABLE_VIEWER.md`](PORTABLE_VIEWER.md)).
+
+Both interactive modes require a canonical source exam (`--solutions key|full`). `--solutions none` (the default) is the **stripped student file**: the embedded per-question data is only `{ id, type, choiceCount }`, the seed is withheld (`withheld (solutions=none)` wherever the manifest/cover would show it), and answer-bearing SVG `data-*` attributes are scrubbed from the artwork. A stripped file cannot be fully validated, inspected, or opened in the development viewer or the portable study exam (`validate` runs only a structural check and reports `passed: false`; inspect/view/portable reject it with `StrippedExamDataError`). Only `--solutions key|full` embed the full canonical questions (correct answers, explanations, seeds, fingerprints, recipes) and therefore support validate/inspect/view/portable workflows. Any generate → validate/view/portable chain must generate with `--solutions key` or `--solutions full`.
 
 Neither mode is answer truth. Solvers, validators, canonical geometry/state models, and printable SVGs remain authoritative.
 
@@ -31,10 +33,13 @@ pnpm build
 pnpm dat generate set \
   --seed runtime-demo \
   --offline \
+  --solutions key \
   --output ./output/runtime-demo.html
 ```
 
-The generated exam remains static and script-free.
+(`--solutions key` is required here: the default `--solutions none` file is the stripped student file and both viewers reject it.)
+
+The generated exam remains static: it contains no executable JavaScript and needs no server, WebGL, or network to render/print. It is not literally script-free — it embeds one inert `<script type="application/json">` data block (`manipat-exam-data`): full canonical questions for `key|full`, only `{ id, type, choiceCount }` records (seed withheld) for stripped `none`.
 
 ## 3. Development / debug viewer
 
@@ -98,9 +103,9 @@ pnpm dat:view ./output/runtime-demo.html --dry-run
 
 `--dry-run` is intentionally a development/CI contract and does not create WebGL.
 
-## 4. Portable viewer
+## 4. Portable study exam
 
-Create a single-file interactive companion:
+Create the single-file portable study exam (canonical exam + Study Tools drawer with Check Answer, Show Explanation, and an optional Interactive Hint overlay — the same UX described in [`PORTABLE_VIEWER.md`](PORTABLE_VIEWER.md), not a viewer-only page):
 
 ```bash
 pnpm dat:view:portable ./output/runtime-demo.html
@@ -128,8 +133,11 @@ pnpm dat:view:portable ./output/runtime-demo.html --category paper
 pnpm dat:view:portable ./output/runtime-demo.html --question-id <question-id>
 ```
 
+The source must be canonical (`--solutions key|full`); a stripped `--solutions none` file is rejected because Study Tools need the withheld answers/explanations.
+
 The portable file embeds:
 
+- the original canonical exam pages and Answer Sheet, plus the Study Tools shell;
 - selected runtime payloads;
 - compiled ManipAT browser runtime modules;
 - Three.js;
@@ -157,9 +165,11 @@ For mesh/voxel questions the browser host supports:
 - **Surface**;
 - **Edges**;
 - **Color Code** on semantic mesh questions;
-- **Show explanation** when the payload contains highlight data.
+- **Show Explanation** when the payload contains highlight data (in the portable study exam this is the Study Tools drawer's Show Explanation, alongside Check Answer).
 
 Capabilities are reported by the question viewer so the shell hides controls that are not meaningful for the current payload.
+
+For Aperture, the **initial camera reproduces the printed pictorial pose**: the payload's `pictorialPresentation` (spin ∈ {0, 90, 180, 270} about +Z, plus `inverted`, from `metadata.pictorialSpin` / `metadata.pictorialInverted`) poses the opening 3D view to match the printed pictorial instead of a fixed spin-0 view; Reset returns to that pose.
 
 ### Depth readability
 
@@ -270,7 +280,7 @@ The shell owns exam-level navigation and recreates/disposes a single question vi
 
 ### Aperture
 
-The persisted question contains seed/template/recipe/orientation information. Runtime reconstruction resolves the template and recreates the same procedural source solid and normalization used during generation.
+The persisted question contains seed/template/recipe/orientation information. Runtime reconstruction resolves the template and recreates the same procedural source solid and normalization used during generation. The initial camera reproduces the printed pictorial presentation (spin {0, 90, 180, 270} + inversion) carried in the payload.
 
 ### TFE
 
@@ -302,10 +312,10 @@ The printable artifact has stronger requirements:
 
 - deterministic page breaks;
 - stable SVG line art;
-- no JavaScript dependency for rendering;
+- no executable-JavaScript dependency for rendering (only an inert `application/json` data block);
 - no WebGL requirement;
 - reliable Print / Save as PDF;
-- embedded canonical question data.
+- embedded question data — canonical only in `--solutions key|full` files; the default stripped `none` student file embeds only `{ id, type, choiceCount }` with the seed withheld.
 
 Portable interactivity is therefore generated as a **separate sibling `.interactive.html` companion**, not by mutating the scored exam artifact.
 
@@ -361,7 +371,7 @@ GitHub Actions additionally runs the full 90-question offline smoke set and diff
 
 ### Manual browser review
 
-For interactive changes, compare both transports:
+For interactive changes, compare both transports (source generated with `--solutions key|full` as in §2; a stripped `none` file is rejected by both):
 
 ```bash
 pnpm dat:view:dev ./output/runtime-demo.html

@@ -2,7 +2,7 @@
 
 > **Purpose:** durable handoff for a fresh AI coding session working on `elementwork/manipat`.
 >
-> **Snapshot baseline:** `main` after merged PR #21, commit `ee08ced` (2026-12-30); full retest that day: 55 test files / 341 tests pass, 3,600 sampled questions solver-unique.
+> **Snapshot baseline:** `main` after merged PR #22, commit `3910e79` (2026-12-30); full retest that day: 55 test files / 341 tests pass, 3,600 sampled questions solver-unique.
 >
 > This file is a project-orientation layer, not a substitute for reading current code. At the start of every new session, verify the current `main` HEAD and re-read the files listed under **Read First**. If this document disagrees with current code/tests, **current code and tests are authoritative**.
 
@@ -51,7 +51,7 @@ main
 Baseline represented by this handoff:
 
 ```text
-ee08ced (merge of PR #21, 2026-12-30)
+3910e79 (merge of PR #22, 2026-12-30; PR #22 was docs-only retest sync on top of PR #21 / ee08ced)
 ```
 
 That state includes, on top of the earlier viewer work (PR #9):
@@ -171,7 +171,7 @@ question.explanation
 canonical geometry/state
 ```
 
-The printable solution appendix and portable Study Tools must consume this same source of truth.
+The printable solution appendix and portable Study Tools must consume this same source of truth. That source exists only in a canonical (`--solutions key|full`) file: a stripped `--solutions none` student file withholds answers, explanations, and the seed, so Study Tools cannot be built from it (see §10).
 
 ## 4.8 Visual learning aids must remain optional
 
@@ -256,6 +256,10 @@ packages/question-bank
 
 packages/cli
   generation CLI, dev viewer server, portable packer, study shell
+
+runtime/
+  @manipat/runtime — public programmatic API for application integration
+  (Predent); wraps the question-bank engine, splits public/private payloads
 ```
 
 ---
@@ -280,23 +284,17 @@ Additional useful reference:
 docs/INTERACTIVE_LEARNING.md
 ```
 
-### Known documentation discrepancy
+### Documentation discrepancy (resolved)
 
-As of this snapshot, `docs/INTERACTIVE_LEARNING.md` still mentions Paper playback options:
-
-```text
-0.5× / 1× / 1.5× / 2×
-```
-
-The current implementation and newer runtime documentation use only:
+Paper playback options are only:
 
 ```text
 0.5× / 1× / 2×
 ```
 
-The current `1×` was intentionally slowed to roughly one-third of the earlier playback rate.
+`docs/INTERACTIVE_LEARNING.md` previously also listed `1.5×`; that stale sentence has been corrected to match the implementation. The current `1×` was intentionally slowed to roughly one-third of the earlier playback rate.
 
-**Do not reintroduce `1.5×` based on the stale sentence.** Verify code before modifying playback.
+**Do not reintroduce `1.5×`.** Verify code before modifying playback.
 
 ---
 
@@ -308,33 +306,40 @@ ManipAT intentionally separates three surfaces.
 
 Command:
 
+Canonical (validatable/viewable) form — note `--solutions key`:
+
 ```bash
 pnpm dat generate set \
   --seed exam-001 \
   --offline \
-  --output ./output/exam-001.html
+  --solutions key \
+  --output ./output/exam.html
 ```
 
 Properties:
 
 - self-contained HTML;
 - deterministic SVG questions and choices;
-- no external scripts/assets;
+- no external scripts/assets and no executable JavaScript (the only `<script>` element is the inert `application/json` data block);
 - blank Answer Sheet;
-- embedded canonical question JSON under `manipat-exam-data`;
+- embedded question JSON under `manipat-exam-data` — full canonical questions only for `--solutions key|full`; stripped records for `none` (below);
 - Letter portrait print CSS;
 - authoritative scored presentation.
 
-Default solution mode is `none`.
+Default solution mode is `none`, and `none` is **not** merely "no answer appendix". `--solutions none` (the default) is the **stripped student file**: the embedded per-question data is only `{ id, type, choiceCount }`, the seed is withheld (`withheld (solutions=none)` wherever the manifest/cover would show it), and answer-bearing SVG `data-*` attributes are scrubbed from the artwork. A stripped file cannot be fully validated, inspected, or opened in the development viewer or the portable study exam (`validate` runs only a structural check and reports `passed: false`; inspect/view/portable reject it with `StrippedExamDataError`). Only `--solutions key|full` embed the full canonical questions (correct answers, explanations, seeds, fingerprints, recipes) and therefore support validate/inspect/view/portable workflows. Any generate → validate/view/portable chain must generate with `--solutions key` or `--solutions full`.
+
+**Filename rule:** the default output filename never contains the seed (`./output/exam.html`, then `exam-2.html`, …), because seed + difficulty is the whole deterministic recipe and a seed in a student file's name would let anyone regenerate the answer key. The same seed-free default applies to `key|full` for uniformity. An explicit `--output` is used verbatim, but examples and student-facing files must not be named after their seed.
 
 ## 8.2 Development/debug viewer
 
 Commands:
 
 ```bash
-pnpm dat:view ./output/exam-001.html
-pnpm dat:view:dev ./output/exam-001.html
+pnpm dat:view ./output/exam.html
+pnpm dat:view:dev ./output/exam.html
 ```
+
+The source must be a canonical `--solutions key|full` file; a stripped `--solutions none` file is rejected.
 
 Default URL:
 
@@ -364,14 +369,16 @@ Do not remove this mode merely because portable mode exists.
 Command:
 
 ```bash
-pnpm dat:view:portable ./output/exam-001.html
+pnpm dat:view:portable ./output/exam.html
 ```
 
 Default output:
 
 ```text
-./output/exam-001.interactive.html
+./output/exam.interactive.html
 ```
+
+The source must be a canonical `--solutions key|full` file. A stripped `--solutions none` student file cannot be turned into a portable study exam — the answers/explanations Study Tools would reveal were withheld from that file by design.
 
 This is **not** a viewer-only page.
 
@@ -469,7 +476,7 @@ pnpm dat:view:portable ./output/exam.html --question-id <id>
 
 These filters constrain which questions receive interactive payloads.
 
-They must **not** remove the canonical exam pages, answers or explanations from the portable artifact.
+They must **not** remove the canonical exam pages, answers or explanations from the portable artifact. (The source itself must be `--solutions key|full`; a stripped `none` file is rejected before filtering.)
 
 ---
 
@@ -490,18 +497,26 @@ key
 full
 ```
 
+Semantics (all six docs state this identically):
+
+- `none` (default): stripped student file — embedded data only `{ id, type, choiceCount }` per question, seed withheld, answer-bearing SVG `data-*` attributes scrubbed. It cannot be fully validated, inspected, or opened in the dev viewer / portable study exam.
+- `key`: Answer Key appendix appended **and** full canonical questions embedded, so the file remains validatable/inspectable/viewable.
+- `full`: Answer Key + detailed explanations appended, canonical questions embedded likewise.
+
 Commands:
 
 ```bash
-# Default exam
-pnpm dat generate set --solutions none ...
+# Stripped student exam (default; not validatable/viewable)
+pnpm dat generate set --solutions none --output ./output/exam-student.html
 
-# Answer Key only
-pnpm dat generate set --solutions key ...
+# Answer Key only (canonical embedded; validatable/viewable)
+pnpm dat generate set --solutions key --output ./output/exam.html
 
-# Answer Key + detailed explanations
-pnpm dat generate set --solutions full ...
+# Answer Key + detailed explanations (canonical embedded)
+pnpm dat generate set --solutions full --output ./output/exam-solutions.html
 ```
+
+Never chain a `none` file into `validate` / `inspect` / `dat:view` / `dat:view:portable`; regenerate the same seed with `--solutions key|full` for those workflows. `validate` on a stripped file runs only a structural check, reports `passed: false`, and exits with the validation error code.
 
 Backward-compatible alias:
 
@@ -539,6 +554,8 @@ Current explanation families include:
 - Paper: reverse-unfold sequence, punch layers, final hole locations;
 - Cube: target painted-face count + matching cube coordinates;
 - Form: marked faces, adjacency and folding/chirality relationships.
+
+**Explanation contract — position descriptions, no bare internal ids:** student-facing explanation text must never print raw internal identifiers (feature ids, face ids, fold ids, cube coordinates as bare tuples). The renderer in `packages/question-bank/src/solutions.ts` translates them into positional descriptions: Aperture/TFE features by kind and effect, Paper folds by panel position and crease, Cube matching cubes by layer / column-from-left / row-from-front, and Form faces by shape, pattern, and position in the net (e.g. “the striped square in the upper-left of the net”). New explanation renderers must preserve this contract; internal ids stay in canonical data only.
 
 ---
 
@@ -594,12 +611,15 @@ packages/renderer-three
 Important files:
 
 ```text
+src/index.ts
 src/question-viewer.ts
 src/runtime-viewer.ts
 src/runtime-payload.ts
 src/cameras.ts
 src/scene.ts
 src/semantic-patches.ts
+src/materials.ts
+src/mesh-adapter.ts
 src/voxels.ts
 ```
 
@@ -659,6 +679,8 @@ Current 3D controls include, where applicable:
 
 The runtime viewer owns renderer/controls/resize/render-loop disposal.
 
+**Initial camera reproduces the printed pictorial pose (Aperture):** the payload carries `pictorialPresentation` (`spin` ∈ {0, 90, 180, 270} about +Z plus `inverted`), copied from `metadata.pictorialSpin` / `metadata.pictorialInverted`; `createPictorialCamera` (`src/cameras.ts`) poses the initial 3D camera to match the printed pictorial instead of always opening at the fixed spin-0 view. Reset returns to that reproduced pose.
+
 ---
 
 # 13. Semantic Color Code
@@ -692,7 +714,7 @@ Missing semantic color is preferable to teaching the wrong geometry.
 
 ### Technical-debt note
 
-Historically, `scene.ts` retained legacy direct pictorial-classification logic while `question-viewer.ts` used the corrected `semantic-patches.ts` path. Before any cleanup/refactor, inspect current code to confirm whether this duplication still exists. If it does, consolidate only with regression coverage.
+Confirmed against current code (2026-12-31 doc sweep): the duplication **still exists**. `scene.ts` retains its own legacy per-triangle classifier (`classifySemanticTriangles`), including a curvature-based protrusion guess that the corrected path deliberately avoids. The question viewer does not use it for Color Code: `question-viewer.ts` calls `createLearningPictorialPreview` (`semantic-patches.ts`), which builds the scene preview and then replaces its semantic-overlay geometry with patch-based classification. Direct `createPictorialPreview` callers (e.g. Form Development's `three-preview.ts`, renderer tests) still get the legacy per-triangle overlay. Consolidate only with regression coverage; do not describe `scene.ts` classification as the Color Code contract.
 
 ---
 
@@ -969,7 +991,7 @@ no fingerprint/answer fields); exactly one choice must match its hole set.
 Truth:
 
 ```text
-sparse supported voxel coordinates + painted exposed faces
+sparse voxel coordinates (grounded, supported, or floating side-attached) + painted exposed faces
 ```
 
 Painting convention:
@@ -980,6 +1002,10 @@ Painting convention:
 > Edge-only or corner-only contact is illegal (cemented = face-to-face).
 > paintingConvention is "exposed-except-ground-bottom"; stored questions
 > with the old "exposed-except-bottom" value fail validation.
+
+Each figure carries **at most 4 questions** (batch scheduling caps a Cube group at the current difficulty band's remaining quota, so a quota-truncated group may carry fewer — e.g. 3, 2, or 1 — rather than overshooting the band). If no in-band structure offers 4 non-zero painted-face categories, the generator steps down 4 → 3 and records the downgrade reason instead of asking a zero-count category (0 is never an answer); `metadata.sharedFigureQuestionCount` keeps the *requested* count so regeneration replays the same fallback deterministically.
+
+Explanation text locates matching cubes by position (layer, column from the left, row from the front) and states the floating-underside painting rule — never bare coordinate tuples or internal ids (see §10 contract).
 
 Batch 4 (2026-12-30): floating cubes (Research §9.2: held by a single side
 face, nothing beneath; edge/corner contact alone is not a connection) are
@@ -1024,16 +1050,20 @@ packages/question-bank/src
 Important files:
 
 ```text
+index.ts
 engine.ts
 batch.ts
 workers.ts
 batch-worker.ts
 exam-html.ts
 solutions.ts
+semantic-dedup.ts
+fingerprints.ts
 runtime-models.ts
 storage.ts
 serialization.ts
-fingerprints.ts
+assets.ts
+errors.ts
 types.ts
 ```
 
@@ -1048,7 +1078,7 @@ Responsibilities:
 - worker-thread orchestration;
 - persistence;
 - printable exam rendering;
-- printable solutions.
+- printable solutions (explanation text uses position descriptions, never bare internal ids — §10 contract).
 
 ### Batch 6 semantics (2026-12-30)
 
@@ -1057,7 +1087,21 @@ Responsibilities:
   Cube/Form mirror = near), near-duplicate distances with exported
   thresholds, invariant bucketing (not O(n^2)).
 - Cross-batch: `BatchConfig.existingQuestions` / CLI `--existing <path>`
+  (repeatable; batch directory, `questions.jsonl`, or canonical
+  `--solutions key|full` exam HTML — stripped `none` files are rejected)
   seeds the detector + id guard; question ids embed seed+difficulty.
+- Dedup controls: `--dedup near|exact|off` (default `near`: reject exact +
+  near duplicates; `exact` admits near duplicates; `off` admits repeats,
+  though duplicate ids are still rejected) and `--near-threshold <0..1>`
+  (scales the near-duplicate radius; 1 = calibrated default, 0 = exact-only;
+  only applies with `--dedup near`). Config equivalents: `dedup`,
+  `nearThresholdScale`. **Saturation guidance:** large low-difficulty batches
+  (e.g. hundreds of Paper/Cube difficulty-1 questions) can exhaust the
+  unique-question space; first mix difficulty bands (e.g. `--difficulty 1-2`),
+  then shrink `--near-threshold`, then relax to `--dedup exact`, and only
+  then `--dedup off`. Stats report the dedup mode/scale and exact vs near
+  rejection counts so a relaxed batch is never mistaken for a fully
+  deduplicated one.
 - Batch accounting: candidates vs attempts ledgers, group rollback on
   mid-group failure, `validateBatchConfig` schema validation, stats split
   exact/near duplicate rejections.
@@ -1068,9 +1112,9 @@ Responsibilities:
 
 ### Grouped Cube Counting warning
 
-Cube generation may produce multiple questions for one shared figure.
+Cube generation produces up to 4 questions for one shared figure.
 
-Batch scheduling must respect remaining difficulty quota before accepting a group. Do not reintroduce quota overshoot.
+Batch scheduling caps the group at the current band's remaining quota (a quota-truncated group may therefore carry 3 or fewer questions) and must respect that cap before accepting a group. Do not reintroduce quota overshoot.
 
 ---
 
@@ -1151,26 +1195,36 @@ Common examples:
 pnpm dat list categories
 pnpm dat doctor
 
+# --solutions key: canonical embedded, so validate/inspect/view can follow.
+# (Default --solutions none is the stripped student file: only
+# {id, type, choiceCount} embedded, seed withheld, data-* scrubbed;
+# it cannot be validated/inspected/viewed. Default filename never
+# contains the seed.)
 pnpm dat generate set \
   --workers 3 \
   --seed exam-001 \
   --difficulty 3 \
   --offline \
-  --output ./output/exam-001.html
+  --solutions key \
+  --output ./output/exam.html
 
-pnpm dat validate ./output/exam-001.html
+pnpm dat validate ./output/exam.html
 
-pnpm dat inspect ./output/exam-001.html \
-  --output ./output/exam-001-inspect.html
+pnpm dat inspect ./output/exam.html \
+  --output ./output/exam-inspect.html
 ```
 
 Viewer commands:
 
 ```bash
-pnpm dat:view ./output/exam-001.html
-pnpm dat:view:dev ./output/exam-001.html
-pnpm dat:view:portable ./output/exam-001.html
+pnpm dat:view ./output/exam.html
+pnpm dat:view:dev ./output/exam.html
+pnpm dat:view:portable ./output/exam.html
 ```
+
+Generation flags worth knowing: `--dedup near|exact|off` and `--near-threshold <0..1>` (see §17 saturation guidance), `--existing <path>` for cross-batch dedup, and `--solutions none|key|full` (see §10). Explanation output follows the no-bare-internal-id contract in §10.
+
+**Synchronous validation contract:** `PatEngine.validate()` is solver-incomplete for Aperture — it cannot detect a zero-solution Aperture question, so an otherwise-passing Aperture result returns `status: "incomplete"` with `passed: false` (never a silent pass). Use `validateAsync()` for the complete verdict; CLI `validate` and batch generation already do. Callers must treat `incomplete` as not-validated, not as a pass.
 
 ---
 
@@ -1202,7 +1256,7 @@ Then CI performs:
 
 1. full 90-question offline smoke generation with 3 workers;
 2. asserts the standard Answer Sheet single-page print contract;
-3. asserts default exam does not expose an Answer Key;
+3. asserts the default (`--solutions none`) exam is stripped — no Answer Key, no canonical answers/seed in the embedded data;
 4. printable `--solutions full` smoke;
 5. portable study exam smoke;
 6. asserts portable output retains Answer Sheet + `manipat-exam-data` + Study Tools;
@@ -1244,6 +1298,8 @@ against:
 ```bash
 pnpm dat:view:portable ./output/three-review.html
 ```
+
+(`three-review.html` here is the canonical `--solutions key` file from §26; a stripped `none` file would be rejected by both viewers.)
 
 Check:
 
@@ -1306,7 +1362,7 @@ current code/tests
 → older broad docs/history
 ```
 
-No known stale example as of the 2026-12-30 full retest doc sweep.
+Known-outdated statements found and corrected in the 2026-12-31 doc sweep (do not resurrect them from older copies): `--solutions none` described as merely "no answer appendix" while portable/viewer/validate chains were shown starting from it; Paper playback `1.5×` in INTERACTIVE_LEARNING; Cube "no floating cubes" and Aperture fixed-pictorial descriptions in DESIGN; binary-search visibility refinement described as current; the public API described as future work although `runtime/` already exists. One known inconsistency remains in code, not docs: `runtime/package.json` still says version `0.1.0` while `MANIPAT_RUNTIME_VERSION` and every other package are `0.2.0` (see PREDENT_INTEGRATION.md).
 
 ---
 
@@ -1432,13 +1488,14 @@ pnpm lint
 pnpm test
 ```
 
-Full set:
+Full set (canonical `--solutions key`, so the portable/dev-viewer commands below can open it; omit `--solutions` only for the stripped student file, which those commands reject — and never name a student file after its seed):
 
 ```bash
 pnpm dat generate set \
   --workers 3 \
   --seed three-review \
   --offline \
+  --solutions key \
   --output ./output/three-review.html
 ```
 
@@ -1466,7 +1523,7 @@ Printable full solutions:
 ```bash
 pnpm dat generate set \
   --workers 3 \
-  --seed three-review-solutions \
+  --seed three-review \
   --solutions full \
   --offline \
   --output ./output/three-review-solutions.html
@@ -1508,10 +1565,13 @@ packages/cli/src/study-exam.ts
 ## Runtime Three.js controls/scenes
 
 ```text
+packages/renderer-three/src/index.ts
 packages/renderer-three/src/question-viewer.ts
 packages/renderer-three/src/runtime-viewer.ts
 packages/renderer-three/src/scene.ts
 packages/renderer-three/src/cameras.ts
+packages/renderer-three/src/materials.ts
+packages/renderer-three/src/mesh-adapter.ts
 packages/renderer-three/src/runtime-payload.ts
 ```
 
@@ -1548,8 +1608,11 @@ packages/cli/src/viewer-payload.ts
 
 ```text
 packages/question-bank/src/batch.ts
+packages/question-bank/src/semantic-dedup.ts
 packages/question-bank/src/workers.ts
 packages/question-bank/src/batch-worker.ts
+packages/question-bank/src/assets.ts
+packages/question-bank/src/errors.ts
 ```
 
 ---
@@ -1568,8 +1631,8 @@ packages/question-bank/src/batch-worker.ts
 10. **Reverse Paper caption belongs below its reverse diagrams.**
 11. **Color Code protrusions are provenance-driven, not guessed from curvature.**
 12. **Cube visible seams matter.** Do not collapse the edge network into only the outer union shell.
-13. **`--solutions none` remains default.** Exam generation should not expose answers unless requested.
-14. **Portable Study Tools may show answers/explanations even when source exam has `solutions none`, because canonical question JSON already contains truth.**
+13. **`--solutions none` remains default — and it is stripped, not just appendix-free.** The student file embeds only `{ id, type, choiceCount }` per question, withholds the seed, and scrubs answer-bearing SVG `data-*` attributes; default filenames never contain the seed.
+14. **Portable Study Tools, the dev viewer, inspect, and full validation require a canonical `--solutions key|full` source.** A stripped `none` file deliberately contains no answer truth to reveal and is rejected by those workflows; regenerate the same seed with `key|full` instead. (An earlier version of this decision stated the opposite; it was wrong.)
 15. **Standard ≤90 Answer Sheet should print as one Letter page.**
 16. **Portable output must not require a local server after generation.**
 17. **Do not merge PRs without explicit user instruction.**
