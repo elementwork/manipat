@@ -4,37 +4,44 @@ ManipAT has three complementary HTML/runtime surfaces. They use the same canonic
 
 | Surface | Command | Primary purpose | Server required while viewing? |
 |---|---|---|---|
-| Canonical printable exam | `pnpm dat generate ...` | exam-like practice, printing/PDF | No |
+| Canonical printable exam | `pnpm dat generate ... --solutions key\|full` | exam-like practice, printing/PDF; canonical source for validate/view/portable | No |
+| Stripped student exam | `pnpm dat generate ...` (default `--solutions none`) | student-facing practice/printing only; cannot be validated/inspected/viewed | No |
 | Development/debug viewer | `pnpm dat:view` or `pnpm dat:view:dev` | renderer/runtime development | Yes |
 | Portable study exam | `pnpm dat:view:portable <exam.html>` | complete exam plus answer, explanation, and optional interactive study tools | No |
 
 ## 1. Generate the canonical exam
 
+For any validate/inspect/view/portable workflow, generate the canonical form:
+
 ```bash
 pnpm dat generate set \
   --seed exam-001 \
   --offline \
-  --output ./output/exam-001.html
+  --solutions key \
+  --output ./output/exam.html
 ```
 
-By default this remains an exam artifact: questions, choices, a blank Answer Sheet, and embedded canonical question data. Correct answers are not exposed on the question pages.
+This remains an exam artifact: questions, choices, a blank Answer Sheet, and embedded canonical question data. Correct answers are not exposed on the question pages (the Answer Key is a separate appendix).
+
+The **default** (`--solutions none`) is different in kind, not just in appendix: `--solutions none` (the default) is the **stripped student file**: the embedded per-question data is only `{ id, type, choiceCount }`, the seed is withheld (`withheld (solutions=none)` wherever the manifest/cover would show it), and answer-bearing SVG `data-*` attributes are scrubbed from the artwork. A stripped file cannot be fully validated, inspected, or opened in the development viewer or the portable study exam (`validate` runs only a structural check and reports `passed: false`; inspect/view/portable reject it with `StrippedExamDataError`). Only `--solutions key|full` embed the full canonical questions (correct answers, explanations, seeds, fingerprints, recipes) and therefore support validate/inspect/view/portable workflows. Any generate → validate/view/portable chain must generate with `--solutions key` or `--solutions full`. The default output filename never contains the seed (`output/exam.html`, `exam-2.html`, …).
 
 ### Printable solution modes
 
 Use `--solutions` when a printable answer appendix is wanted:
 
 ```bash
-# Current/default exam behavior
+# Default: stripped student exam (only {id, type, choiceCount} embedded,
+# seed withheld, data-* scrubbed; NOT validatable/inspectable/viewable)
 pnpm dat generate set --seed exam-001 --offline \
-  --solutions none --output ./output/exam-001.html
+  --solutions none --output ./output/exam-student.html
 
-# Append an Answer Key
+# Append an Answer Key; canonical questions embedded (validatable/viewable)
 pnpm dat generate set --seed exam-001 --offline \
-  --solutions key --output ./output/exam-001-key.html
+  --solutions key --output ./output/exam.html
 
-# Append Answer Key + category-specific Solutions & Explanations
+# Append Answer Key + category-specific Solutions & Explanations; canonical embedded
 pnpm dat generate set --seed exam-001 --offline \
-  --solutions full --output ./output/exam-001-solutions.html
+  --solutions full --output ./output/exam-solutions.html
 ```
 
 `--include-explanations` is retained as a backward-compatible alias for `--solutions full`.
@@ -44,7 +51,7 @@ The solution renderer consumes only existing canonical question fields such as `
 ## 2. Development/debug viewer
 
 ```bash
-pnpm dat:view:dev ./output/exam-001.html
+pnpm dat:view:dev ./output/exam.html
 ```
 
 `pnpm dat:view` remains the shorter alias.
@@ -60,14 +67,16 @@ This mode intentionally serves ordinary ES modules under `/runtime/*`, `/vendor/
 ## 3. Portable study exam
 
 ```bash
-pnpm dat:view:portable ./output/exam-001.html
+pnpm dat:view:portable ./output/exam.html
 ```
 
 Default output:
 
 ```text
-./output/exam-001.interactive.html
+./output/exam.interactive.html
 ```
+
+The source must be canonical (`--solutions key|full`). A stripped `--solutions none` student file is rejected (`StrippedExamDataError`): Study Tools cannot reveal answers/explanations that were withheld from that file. Regenerate the same seed with `--solutions key|full`.
 
 Open that file directly from Finder/Explorer or with a browser. After generation, no Node.js process, localhost server, CDN, or internet connection is required.
 
@@ -119,9 +128,9 @@ The all-in-one runtime is reused rather than creating one WebGL context per ques
 The portable CLI accepts filters:
 
 ```bash
-pnpm dat:view:portable ./output/exam-001.html --category aperture
-pnpm dat:view:portable ./output/exam-001.html --category paper
-pnpm dat:view:portable ./output/exam-001.html --question-id <question-id>
+pnpm dat:view:portable ./output/exam.html --category aperture
+pnpm dat:view:portable ./output/exam.html --category paper
+pnpm dat:view:portable ./output/exam.html --question-id <question-id>
 ```
 
 These filters limit which questions receive an **interactive hint payload**. They do not remove the canonical exam pages, answers, or explanations from the portable study artifact.
@@ -169,9 +178,9 @@ or:
 
 Automated tests verify:
 
-- solution mode `none` preserves current exam behavior;
-- `key` appends an Answer Key;
-- `full` appends Answer Key plus explanations;
+- solution mode `none` produces the stripped student file (only `{ id, type, choiceCount }` embedded, seed withheld, answer-bearing `data-*` scrubbed) and is rejected by validate (structural check only, `passed: false`), inspect, dev viewer, and portable generation;
+- `key` appends an Answer Key and embeds canonical questions;
+- `full` appends Answer Key plus explanations and embeds canonical questions;
 - all six category explanation renderers consume canonical explanation data;
 - the portable output retains the original Answer Sheet and embedded `manipat-exam-data`;
 - Study Tools, Check Answer, Show Explanation, and Interactive Hint are injected;
@@ -188,6 +197,7 @@ After building the branch:
 
 ```bash
 pnpm build
+# three-review.html must be a canonical --solutions key|full file
 pnpm dat:view:portable ./output/three-review.html
 open ./output/three-review.interactive.html
 ```

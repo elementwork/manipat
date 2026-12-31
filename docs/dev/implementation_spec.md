@@ -181,164 +181,87 @@ Browser builds should be supported for interactive modules, but batch generation
 
 # 4. Repository Structure
 
-Create a monorepo:
+Actual repository layout (tracked files; `dist/` and `node_modules/` are
+build/install artifacts and are omitted):
 
 ```text
 manipat/
+├── .github/workflows/pr-verify.yml
+├── .gitignore
+├── AGENTS.md
+├── CHANGELOG.md
+├── README.md
 ├── package.json
+├── pnpm-lock.yaml
 ├── pnpm-workspace.yaml
+├── tsconfig.json
 ├── tsconfig.base.json
 ├── eslint.config.js
-├── README.md
 ├── docs/
-│   ├── architecture.md
-│   ├── geometry-conventions.md
-│   ├── question-schema.md
-│   ├── validation-rules.md
-│   └── difficulty-model.md
-│
-├── packages/
-│   ├── core/
-│   │   ├── src/
-│   │   │   ├── math/
-│   │   │   ├── random/
-│   │   │   ├── ids/
-│   │   │   ├── tolerances/
-│   │   │   ├── errors/
-│   │   │   └── types/
-│   │   └── test/
-│   │
-│   ├── geometry/
-│   │   ├── src/
-│   │   │   ├── manifold/
-│   │   │   ├── primitives/
-│   │   │   ├── features/
-│   │   │   ├── transforms/
-│   │   │   ├── projection/
-│   │   │   ├── mesh/
-│   │   │   ├── edges/
-│   │   │   ├── topology/
-│   │   │   ├── cross-section/
-│   │   │   └── validation/
-│   │   └── test/
-│   │
-│   ├── object-generator/
-│   │   ├── src/
-│   │   │   ├── grammar/
-│   │   │   ├── templates/
-│   │   │   ├── mutations/
-│   │   │   ├── provenance/
-│   │   │   └── scoring/
-│   │   └── test/
-│   │
-│   ├── svg/
-│   │   ├── src/
-│   │   │   ├── document.ts
-│   │   │   ├── paths.ts
-│   │   │   ├── lines.ts
-│   │   │   ├── polygons.ts
-│   │   │   ├── markers.ts
-│   │   │   ├── normalize.ts
-│   │   │   └── styles.ts
-│   │   └── test/
-│   │
-│   ├── renderer-three/
-│   │   ├── src/
-│   │   │   ├── mesh-adapter.ts
-│   │   │   ├── cameras.ts
-│   │   │   ├── materials.ts
-│   │   │   ├── scene.ts
-│   │   │   └── explanations.ts
-│   │   └── test/
-│   │
-│   ├── pat-aperture/
-│   │   ├── src/
-│   │   │   ├── generator.ts
-│   │   │   ├── solver.ts
-│   │   │   ├── distractors.ts
-│   │   │   ├── validator.ts
-│   │   │   ├── difficulty.ts
-│   │   │   └── render.ts
-│   │   └── test/
-│   │
-│   ├── pat-view-recognition/
-│   │   ├── src/
-│   │   │   ├── generator.ts
-│   │   │   ├── projector.ts
-│   │   │   ├── edge-extractor.ts
-│   │   │   ├── hidden-line.ts
-│   │   │   ├── segment-merge.ts
-│   │   │   ├── solver.ts
-│   │   │   ├── distractors.ts
-│   │   │   ├── validator.ts
-│   │   │   └── render.ts
-│   │   └── test/
-│   │
-│   ├── pat-angle/
-│   │   ├── src/
-│   │   │   ├── generator.ts
-│   │   │   ├── solver.ts
-│   │   │   ├── validator.ts
-│   │   │   └── render.ts
-│   │   └── test/
-│   │
-│   ├── pat-paper-folding/
-│   │   ├── src/
-│   │   │   ├── state.ts
-│   │   │   ├── fold.ts
-│   │   │   ├── punch.ts
-│   │   │   ├── unfold.ts
-│   │   │   ├── generator.ts
-│   │   │   ├── solver.ts
-│   │   │   ├── distractors.ts
-│   │   │   ├── validator.ts
-│   │   │   └── render.ts
-│   │   └── test/
-│   │
-│   ├── pat-cube-counting/
-│   │   ├── src/
-│   │   │   ├── voxel-grid.ts
-│   │   │   ├── generator.ts
-│   │   │   ├── solver.ts
-│   │   │   ├── validator.ts
-│   │   │   └── render.ts
-│   │   └── test/
-│   │
-│   ├── pat-form-development/
-│   │   ├── src/
-│   │   │   ├── logical-polyhedron.ts
-│   │   │   ├── adjacency.ts
-│   │   │   ├── unfold.ts
-│   │   │   ├── fold-verify.ts
-│   │   │   ├── generator.ts
-│   │   │   ├── solver.ts
-│   │   │   ├── distractors.ts
-│   │   │   ├── validator.ts
-│   │   │   └── render.ts
-│   │   └── test/
-│   │
-│   ├── question-bank/
-│   │   ├── src/
-│   │   │   ├── schema.ts
-│   │   │   ├── fingerprints.ts
-│   │   │   ├── serialize.ts
-│   │   │   ├── duplicate-detection.ts
-│   │   │   └── storage.ts
-│   │   └── test/
-│   │
-│   └── cli/
-│       └── src/
-│           ├── generate.ts
-│           ├── validate.ts
-│           ├── inspect.ts
-│           └── benchmark.ts
-│
-├── runtime/            (interactive runtime package; no apps/ directory)
-│
-└── fixtures/
-    ├── geometry/
-    └── readable-golden.json   (no golden-svg store; removed batch 6)
+│   ├── AI_PROJECT_CONTEXT.md
+│   ├── DESIGN.md
+│   ├── INTERACTIVE_LEARNING.md
+│   ├── PORTABLE_VIEWER.md
+│   ├── PREDENT_INTEGRATION.md
+│   ├── SOLUTIONS.md
+│   ├── THREE_RUNTIME.md
+│   ├── USER_GUIDE.md
+│   └── dev/
+│       ├── implementation_spec.md          (this file; engineering authority)
+│       ├── pat_research_reference.md       (domain reference)
+│       ├── DAT_PAT_90Q_Format_Layout_AI_Agent_Spec.md
+│       ├── links.md
+│       └── Perceptual_Ability_Test_Section_Instructions.pdf
+├── profiles/
+│   └── default-full-set.json               (15 questions × 6 categories)
+├── fixtures/
+│   ├── geometry/tfe-golden.json
+│   └── readable-golden.json                (no golden-SVG store; removed batch 6)
+├── runtime/                                (interactive runtime; no apps/ directory)
+│   ├── package.json
+│   ├── tsconfig.json
+│   ├── runtime.test.ts
+│   └── src/index.ts
+├── test/phase0.integration.test.ts
+└── packages/
+    ├── core/               src/{difficulty,tolerances,types,version,index}.ts
+    │                       src/math/vector.ts
+    │                       src/random/{random-source,xoshiro128-star-star}.ts
+    │                       src/serialization/{canonical-json,fingerprint}.ts, test/
+    ├── geometry/           src/{index}.ts, src/kernel/{types,manifold-kernel}.ts
+    │                       src/projection/{frames,orthographic-view,pictorial}.ts
+    │                       src/topology/logical-edges.ts, src/transforms/normalize.ts
+    │                       src/cross-section/canonicalize.ts, src/validation/quality.ts, test/
+    ├── object-generator/   src/{index,registry,types}.ts, src/templates/*.ts, test/
+    ├── svg/                src/{document,nodes,index}.ts, test/
+    ├── renderer-three/     src/{cameras,materials,mesh-adapter,question-viewer,
+    │                           runtime-payload,runtime-viewer,scene,
+    │                           semantic-patches,voxels,index}.ts, test/
+    ├── pat-aperture/       src/{difficulty,distractors,generator,render,runtime,
+    │                           solver,types,validator,index}.ts, test/
+    ├── pat-view-recognition/
+    │                       src/{cell-sat,difficulty,distractors,features,generator,
+    │                           render,runtime,solver,types,validator,index}.ts, test/
+    ├── pat-angle/          src/{difficulty,generator,render,solver,types,
+    │                           validator,index}.ts, test/
+    ├── pat-paper-folding/  src/{difficulty,fold,generator,render,solver,types,
+    │                           validator,index}.ts, test/
+    ├── pat-cube-counting/  src/{ablation,difficulty,generator,render,solver,types,
+    │                           validator,voxel-grid,index}.ts, test/
+    ├── pat-form-development/
+    │                       src/{adjacency,difficulty,generator,nets,patterns,
+    │                           polyhedra,render,solver,three-preview,types,
+    │                           validator,index}.ts, test/
+    ├── question-bank/      src/{assets,batch,batch-worker,engine,errors,exam-html,
+    │                           fingerprints,runtime-models,semantic-dedup,
+    │                           serialization,solutions,storage,types,workers,
+    │                           index}.ts, test/
+    └── cli/                src/{index,portable-bin,portable-viewer,study-exam,
+                                viewer-payload,viewer-server,visualize-bin,
+                                visualize}.ts, test/
 ```
+
+Every package also carries its own `package.json` and `tsconfig.json`.
 
 ---
 
@@ -981,7 +904,7 @@ Answers:
 
 Within one question, prompt/given and all choices share a single
 model-unit-to-display scale — per-figure renormalization is forbidden,
-because size itself is part of the task (Research §3.1 rule 3, §5.2, §6.3):
+because size itself is part of the task (Research §3.1 rule 3 and §5.2 for Aperture scale; §6.1 for TFE given/choice shared scale — §6.3 is the positional-correspondence invariant, not the scale rule):
 
 - SVG user units are model units: every figure carries
   `data-display-scale="1"` (1 SVG unit = 1 model unit).
@@ -1076,6 +999,13 @@ Mutation families:
 - wrong projection axis;
 - feature omission;
 - feature exaggeration.
+
+Single-parameter proportion near misses are bounded per band by
+`minSingleParameterDistractors` / `maxSingleParameterDistractors` in
+`packages/pat-aperture/src/difficulty.ts`: bands 4–5 have floor 2 and
+ceiling 4 of the four distractors (all four may be single-parameter near
+misses); band 1 ceiling is 1, bands 2–3 floor 1 / ceiling 2. The validator
+rejects a set above the ceiling (`single-parameter-ceiling`).
 
 Each distractor must include structured error metadata.
 
@@ -1568,7 +1498,13 @@ Potential families:
 - hollow-ish exterior arrangement;
 - occluded columns.
 
-Constraint: all cubes must be part of one intended structure.
+Constraint: all cubes must be part of one intended structure. One shared
+figure carries at most 4 consecutive questions (the batch engine caps a
+candidate group at 4, and at the band's remaining quota); if the figure
+offers fewer non-zero painted-face categories inside the band contract the
+group steps down (4 → 3) with the reason recorded in
+`metadata.sharedFigureDowngradeReason`, never by asking a zero-count
+category. A 15-question block therefore normally groups as 4+4+4+3.
 
 ## 20.3 Solver
 
@@ -1853,7 +1789,31 @@ so the same seed at different bands cannot collide. Batch accounting is
 two-ledger (candidates vs attempts, `generated === accepted +
 rejectedTotal`), group generation is transactional (mid-group failure rolls
 the whole group back), and `validateBatchConfig` rejects invalid configs
-before generation. Readable goldens with hand derivations live in
+before generation. Duplicate handling defaults to `dedup: "near"` (CLI `--dedup near`, the
+default): exact and near duplicates are both rejected. `--dedup exact`
+admits near duplicates; `--dedup off` admits repeats (duplicate ids are
+still rejected). Near thresholds are the calibrated per-type values in
+`NEAR_DUPLICATE_THRESHOLDS` (angle 0.05°, aperture 0.01, cube symmetric
+difference 2, form 0.005, paper 0.01, TFE 0.005, in the distance units of
+`semantic-dedup.ts`). `--near-threshold <0..1>` / config
+`nearThresholdScale` is a multiplier (scale) on every one of those
+thresholds: 1 = calibrated radius (default), 0 = exact-only; it only
+applies with `--dedup near`, and combining it with `exact`/`off` is a
+configuration error. Relaxing is for large low-difficulty batches whose
+unique-question space saturates; mixing difficulty bands is the preferred
+first step, and the batch stats/progress output record the mode and scale
+whenever rejection was relaxed.
+
+Legacy-question rejection is uniform across all six categories: every
+category validator applies `questionVersionCheck` (`@manipat/core`), which
+fails a question whose `engineVersion` is not the current
+`ENGINE_VERSION` (0.2.0), whose `schemaVersion` is not
+`QUESTION_SCHEMA_VERSION` (2), or which lacks
+`metadata.difficultyComponents`. Such stored questions (e.g. 0.1.0 banks)
+must be regenerated with the current engine; CLI `validate` reports the
+legacy count and fails. There is no per-category grandfathering.
+
+Readable goldens with hand derivations live in
 `fixtures/readable-golden.json`; the unreferenced, provenance-unknown
 `test/golden/*.svg` files were removed in batch 6.
 
@@ -2097,28 +2057,47 @@ Avoid storing large redundant meshes where regeneration is cheap and determinist
 
 # 28. CLI
 
-Implement:
+Implemented in `packages/cli/src/index.ts` (bin `dat-pat`, development
+alias `pnpm dat`). `dat-pat --help`, `dat-pat help`, or `--help` anywhere
+on the command line prints the built-in USAGE text and exits 0. Commands:
 
-```bash
-pnpm dat generate --type aperture --count 100 --seed batch-001
-pnpm dat generate --type view-recognition --count 50 --difficulty 3
-pnpm dat validate ./output/exam.html
-pnpm dat inspect <question-id>
-pnpm dat benchmark --suite geometry
+```text
+dat-pat generate [set|category|categories|config] [options]
+dat-pat validate <path>
+dat-pat inspect <path|question-id> [--input <path>] [--output <file.html>]
+dat-pat regenerate --seed <seed> --type <category>
+                   [--difficulty <1-5|name>] [--question-id <id>]
+                   [--template <id>] [--output <file>]
+dat-pat benchmark
+dat-pat doctor
+dat-pat list <categories|difficulties|profiles>
 ```
 
-`generate` should output one standalone HTML document with canonical question data, inline SVG assets, answer controls, and print-ready answer/explanation pages.
+Two further bins ship in the same package (§29A.9):
+`dat-pat-viewer` (local interactive viewer server) and
+`dat-pat-portable-viewer` (self-contained interactive HTML).
 
-`inspect` should produce a local HTML artifact showing:
+`generate` writes one standalone HTML document (inline SVG assets, answer
+controls, answer sheet; answer key/explanations only per `--solutions`,
+§29A.6). The default `--solutions none` file is the stripped,
+student-facing exam: answers, canonical question data and the seed are
+withheld from the file itself, so it cannot be fully validated or
+inspected. `--solutions key|full` embeds the canonical questions and
+stays validatable/inspectable. Without `--output` (and no config
+`output`) the file lands in `output/exam.html` — never named after the
+seed (§29A.6).
 
-- recipe;
-- parameters;
-- 3D object;
-- choices;
-- answer;
-- validation results;
-- fingerprints;
-- difficulty components.
+`inspect` writes a local HTML diagnostic page for one canonical question
+(recipe/metadata JSON, answer, validation, fingerprints, difficulty,
+explanation, SVG assets). The target is a canonical exam HTML / JSONL /
+batch directory, or a bare question id together with
+`--input <directory-or-file>` holding the questions; an id alone, with no
+`--input`, is an argument error. Stripped (`--solutions none`) exams are
+rejected with an explanation.
+
+`benchmark` takes no options (there is no `--suite` flag): it generates
+100 difficulty-3 questions per category (10 for view-recognition) and
+prints mean milliseconds per question as JSON.
 
 ---
 
@@ -2165,41 +2144,54 @@ This telemetry should guide template tuning.
 
 # 29A. Offline CLI Generation Tool
 
-The project must include a fully **offline CLI generator** that can generate a complete PAT set, one or more selected categories, or a specific difficulty band without requiring a browser, cloud API, network connection, or external service. All geometry generation, solving, validation, SVG creation, metadata generation, and local persistence must execute on the user's machine.
+The CLI is a fully **offline generator**: a complete PAT set, one or more
+selected categories, or a specific difficulty band, with no browser,
+cloud API, network connection, or external service. All geometry
+generation, solving, validation, SVG creation, and local persistence
+execute on the user's machine. This section describes the implemented
+command surface (`packages/cli/src/index.ts` USAGE + argument parsing);
+where this section and the code disagree, the code wins and this section
+is the bug.
 
 ## 29A.1 Primary CLI goals
 
-The CLI must support:
+The CLI supports:
 
 - generation of a complete six-category PAT set;
-- generation of a single category;
-- generation of multiple selected categories;
-- question-count control per category;
-- global or per-category difficulty selection;
+- generation of a single category (positional mode or `--type`);
+- generation of multiple selected categories, with per-category counts
+  and per-category difficulty overrides;
+- a JSON configuration file (`generate config` / `--config`);
+- global difficulty as a band, a range, or a weighted mix;
 - deterministic seeds;
-- output as one self-contained HTML document with inline SVG assets;
-- optional Three.js-compatible mesh exports for 3D categories;
-- validation-only mode;
-- regenerate-by-seed mode;
-- local batch generation with no network dependency;
-- readable progress and rejection statistics;
+- output as one self-contained HTML document with inline SVG assets,
+  with answer disclosure controlled by `--solutions none|key|full`;
+- semantic duplicate control (`--dedup`, `--near-threshold`, `--existing`);
+- parallel batch generation (`--workers`) and an exam time limit
+  (`--time-limit-minutes`);
+- validation-only, inspect, and regenerate-by-seed modes;
+- interactive viewing via the `dat-pat-viewer` and
+  `dat-pat-portable-viewer` bins;
+- readable progress and rejection statistics, plus `--quiet` /
+  `--json-progress` for scripts;
 - machine-readable exit codes for automation.
 
-The CLI executable should be exposed as:
+Executables (from `packages/cli/package.json` `bin`):
 
 ```bash
-dat-pat
+dat-pat                    # generate/validate/inspect/regenerate/benchmark/doctor/list
+dat-pat-viewer             # local interactive viewer server
+dat-pat-portable-viewer    # self-contained interactive HTML file
 ```
 
-Development alias:
+Development aliases: `pnpm dat`, `pnpm dat:view`, `pnpm dat:view:portable`.
 
-```bash
-pnpm dat
-```
+`dat-pat --help` (or `dat-pat help`, or `--help` anywhere) prints USAGE
+and exits 0 without running a command.
 
 ## 29A.2 Category identifiers
 
-Use stable identifiers:
+Stable identifiers:
 
 ```text
 aperture
@@ -2210,7 +2202,9 @@ cube-counting
 form-development
 ```
 
-Support aliases for user convenience:
+Aliases accepted wherever a category is named (`--type`, `--categories`,
+`--category-count`, `--category-difficulty`, config `categories` keys,
+`regenerate --type`):
 
 ```text
 keyhole            -> aperture
@@ -2221,9 +2215,12 @@ cubes              -> cube-counting
 form                -> form-development
 ```
 
+(`aperture`, `view-recognition`, `angle`, `paper-folding`,
+`cube-counting`, `form-development` themselves are of course accepted.)
+
 ## 29A.3 Difficulty levels
 
-Expose five stable difficulty levels:
+Five stable difficulty levels:
 
 ```text
 1 = beginner
@@ -2233,77 +2230,79 @@ Expose five stable difficulty levels:
 5 = expert
 ```
 
-CLI should accept either numeric or named forms:
+`--difficulty` accepts a numeric band, a named band, or an inclusive
+range of either:
 
 ```bash
 --difficulty 3
 --difficulty medium
-```
-
-Internally retain the continuous difficulty score and component metrics. The score (`difficulty.raw` 0–100, `difficulty.normalized` 0–1) is derived from the measured difficulty components via `deriveDifficultyScore` in `@manipat/core` — a weighted mean of per-category subscores mapped from actual component values — never from the band label alone (re-audit P2-15). The CLI band is a target filter and the authoritative difficulty contract, not the complete difficulty model.
-
-Support difficulty ranges:
-
-```bash
 --difficulty 2-4
 ```
 
-and mixed weighted generation:
+Weighted mixed generation:
 
 ```bash
 --difficulty-mix "1:10,2:20,3:40,4:20,5:10"
 ```
 
-The difficulty generator must keep generating/rejecting candidates until the requested accepted distribution is achieved or a configured attempt limit is reached.
+Per-category overrides (repeatable; value is a band or range):
 
-## 29A.4 Whole-set generation
+```bash
+--category-difficulty aperture=4
+--category-difficulty tfe=3-5
+```
 
-Implement a command for a complete PAT set:
+Internally retain the continuous difficulty score and component metrics. The score (`difficulty.raw` 0–100, `difficulty.normalized` 0–1) is derived from the measured difficulty components via `deriveDifficultyScore` in `@manipat/core` — a weighted mean of per-category subscores mapped from actual component values — never from the band label alone (re-audit P2-15). The CLI band is a target filter and the authoritative difficulty contract, not the complete difficulty model.
+
+The batch engine keeps generating/rejecting candidates until the
+requested accepted distribution is achieved or the attempt limit is
+reached, in which case it fails atomically (no partial batch) with exit
+code 4 and a message naming the levers that would help (mix bands,
+relax dedup).
+
+## 29A.4 Generation modes
+
+`generate` takes an optional mode word. Mode resolution, in order:
+
+1. an explicit mode word: `set`, `category`, `categories`, or `config`
+   (anything else is an argument error);
+2. otherwise `category` when `--type <category>` is given;
+3. otherwise `config` when the `--config` file defines `categories`;
+4. otherwise `set`.
+
+### Whole-set generation (`set`, the default)
 
 ```bash
 dat-pat generate set \
   --seed exam-001 \
   --difficulty 3 \
-  --output ./output/exam-001
+  --solutions key \
+  --output ./output/exam-001.html
 ```
 
-Default full-set category counts should be configuration-driven rather than hardcoded in category modules. Provide a default profile file such as:
-
-```json
-{
-  "name": "default-full-set",
-  "categories": {
-    "aperture": 15,
-    "view-recognition": 15,
-    "angle": 15,
-    "paper-folding": 15,
-    "cube-counting": 15,
-    "form-development": 15
-  }
-}
-```
-
-Allow alternate profiles:
+Category counts come from a profile file, default
+`profiles/default-full-set.json` (15 per category, 90 total); alternate
+profiles with `--profile`:
 
 ```bash
 dat-pat generate set --profile ./profiles/practice-60.json
 ```
 
-## 29A.5 Single-category generation
+A profile is JSON with a `categories` object mapping category
+identifiers/aliases to counts.
 
-Examples:
+### Single-category generation (`category` / `--type`)
 
 ```bash
 dat-pat generate category aperture --count 100 --difficulty 2
-
-dat-pat generate category view-recognition --count 50 --difficulty 4 --seed tfe-hard-01
-
+dat-pat generate --type view-recognition --count 50 --difficulty 4 --seed tfe-hard-01
 dat-pat generate category paper-folding --count 200 --difficulty 3-5
 ```
 
-## 29A.6 Multiple-category generation
+`--count` defaults to 15 (or the config-file count for that category,
+when a config supplies one).
 
-Support:
+### Multiple-category generation (`categories`)
 
 ```bash
 dat-pat generate categories \
@@ -2312,7 +2311,9 @@ dat-pat generate categories \
   --difficulty 3
 ```
 
-Support per-category counts:
+`--count` applies to every listed category (default 15 each).
+Per-category counts (repeatable, applied in every mode, overriding the
+mode/profile/config count for that category):
 
 ```bash
 dat-pat generate categories \
@@ -2321,65 +2322,151 @@ dat-pat generate categories \
   --category-count cube-counting=20
 ```
 
-Support per-category difficulty overrides:
+### Config-file generation (`config`)
 
 ```bash
-dat-pat generate categories \
-  --categories aperture,tfe,angle \
-  --difficulty 3 \
-  --category-difficulty aperture=4 \
-  --category-difficulty tfe=5
+dat-pat generate config --config ./dat-pat.config.json
+dat-pat generate --config ./dat-pat.config.json   # config mode implied
+                                                  # when the file has categories
 ```
 
-## 29A.7 Output layout
+See §29A.8 for the config schema. `generate config` with no config
+categories and no `--category-count` is an error ("At least one category
+is required"), as is any mode resolving to zero categories or a
+non-positive/non-integer count.
 
-Default offline output artifact:
+### Seed
+
+`--seed <string>`; fallback order is `--seed`, then the
+`DEBUG_PAT_SEED` environment variable, then config `seed`, then the
+literal default `manipat-default`.
+
+## 29A.5 Generate options
 
 ```text
-output/<set-id>.html
+--solutions none|key|full   answer disclosure (default: none; §29A.6)
+--include-explanations      legacy alias for --solutions full (only when
+                            neither --solutions nor config solutions is set)
+--include-meshes            NOT enabled: requesting it (flag or config
+                            includeMeshes: true) is a configuration error
+                            ("Mesh persistence is not enabled; use the
+                            Three.js-compatible runtime render API")
+--formats html              only "html" is supported; any other value or
+                            list is a configuration error
+--dedup near|exact|off      duplicate handling (default: near; §23.3)
+--near-threshold <0..1>     scale on the calibrated near-duplicate radius
+                            (1 = default radius, 0 = exact-only; only
+                            with --dedup near)
+--existing <path>           repeatable; load a persisted batch directory /
+                            questions.jsonl / canonical exam HTML and seed
+                            the duplicate detector + id guard, so the new
+                            batch never repeats bank questions
+--workers <n>               positive integer, default 1; >1 generates via
+                            worker threads (generateBatchWithWorkers)
+--time-limit-minutes <n>    positive integer; exam time limit written to
+                            the manifest/cover (default: derived from the
+                            question count)
+--output <file.html>        explicit output path, used verbatim; must end
+                            in .html (default: output/exam.html, §29A.6)
+--offline                   strict offline enforcement (§29A.7)
+--quiet                     suppress progress and the Output/Solutions lines
+--json-progress             print batch stats as one canonical-JSON line
+                            instead of the human progress report
+--config <file.json>        configuration file (§29A.8)
+--profile <file.json>       set-mode profile (default
+                            profiles/default-full-set.json)
+--seed / --difficulty / --difficulty-mix / --type / --count /
+--categories / --category-count / --category-difficulty
+                            see §29A.2–29A.4
+--help                      print USAGE and exit 0
 ```
 
-The embedded manifest must contain:
+Duplicate handling in detail: the default `--dedup near` rejects exact
+and near duplicates (semantic fingerprints, §23.3). `--dedup exact`
+admits near duplicates; `--dedup off` admits repeats (duplicate ids are
+still rejected). `--near-threshold` scales every per-type near threshold:
+1 is the calibrated radius, 0 is exact-only, and it only applies with
+`--dedup near` (combining it with `exact`/`off` via config is a
+configuration error). Relax these for large low-difficulty batches
+(e.g. hundreds of Paper/Cube difficulty-1 questions) whose
+unique-question space saturates; mixing difficulty bands
+(`--difficulty 1-2`) is usually the better first step. When rejection
+was relaxed, the progress report says so explicitly.
+
+## 29A.6 Output layout and `--solutions`
+
+Default output artifact, when neither `--output` nor config `output` is
+given:
+
+```text
+output/exam.html        (then output/exam-2.html, exam-3.html, … —
+                         an existing file is never overwritten)
+```
+
+The default name **never contains the seed**, in any solutions mode: a
+`--solutions none` file is the student-facing artifact, and a seed in
+its filename would let anyone regenerate the full answer key (seed +
+difficulty is the whole recipe). An explicit `--output`/config `output`
+is used verbatim (resolved against the working directory) and must end
+in `.html`.
+
+`--solutions` controls what the file itself discloses:
+
+```text
+none (default)  Student-facing exam. Answers are stripped from the file
+                itself: embedded data holds only {id, type, choiceCount}
+                per question, the seed is withheld, and answer-bearing
+                SVG data-* attributes are removed. Such a file cannot be
+                fully validated or inspected (validate runs only a
+                structural check, reports passed: false, exits 5).
+key             Answer key appended; canonical questions embedded, so
+                the file can be validated/inspected.
+full            Answer key + explanations appended; canonical questions
+                embedded. (--include-explanations is a legacy alias.)
+```
+
+The embedded manifest contains:
 
 ```text
 engine version
+schema version
 CLI version
-seed
-profile
+seed            EXCEPT in --solutions none files, where the manifest
+                (and cover) seed is replaced by the withheld placeholder
+                — the one manifest field that is not the real value
+profile         (profile filename in set mode; otherwise the mode word)
 requested category counts
 accepted category counts
 difficulty request
 difficulty distribution
-content format version
+time limit minutes (only when --time-limit-minutes was given)
 ```
 
-## 29A.8 Offline-only guarantee
+The embedded data envelope is `format: "manipat-exam-html-v1"` with
+`dataKind: "stripped"` (none) or `"canonical"` (key/full).
 
-Add an explicit offline mode:
+## 29A.7 Offline-only guarantee
 
 ```bash
 dat-pat generate set --offline
 ```
 
-The default generator should already operate offline. `--offline` becomes a strict enforcement switch that:
+The generator already operates offline; `--offline` (or config
+`offline: true`) is a strict enforcement switch that replaces the global
+`fetch` with a rejecting stub, so any module attempting network access
+fails. Only locally installed dependencies and local files are used, and
+all output is written locally. Integration tests run generation with
+`--offline`.
 
-- disables any optional telemetry;
-- prevents HTTP requests;
-- fails if a module attempts network access;
-- uses only locally installed dependencies and local files;
-- writes all output locally.
-
-Add integration tests that run with network disabled.
-
-## 29A.9 CLI configuration file
-
-Support:
+## 29A.8 CLI configuration file
 
 ```bash
 dat-pat generate --config ./dat-pat.config.json
 ```
 
-Example:
+Config fields (all optional; unknown fields are ignored by the CLI
+reader, but category/difficulty/dedup values are validated before
+generation):
 
 ```json
 {
@@ -2395,76 +2482,140 @@ Example:
     "form-development": { "count": 100, "difficulty": 4 }
   },
   "formats": ["html"],
-  "includeExplanations": true,
+  "solutions": "key",
+  "includeExplanations": false,
   "includeMeshes": false,
-  "offline": true
+  "offline": true,
+  "dedup": "near",
+  "nearThresholdScale": 1
 }
 ```
 
-Command-line flags override configuration-file values.
+Field notes:
 
-## 29A.10 Additional commands
+- `difficulty`: number or string (band, name, or range, as
+  `--difficulty`); a category entry is either a bare count or
+  `{count, difficulty}` with the same difficulty forms.
+- `formats`: only `["html"]` is accepted.
+- `solutions`: `none|key|full`; `includeExplanations: true` is the
+  legacy alias for `solutions: "full"` and only takes effect when
+  neither `--solutions` nor `solutions` is set.
+- `includeMeshes: true` is a configuration error (mesh persistence is
+  not enabled), exactly like `--include-meshes`.
+- `dedup` / `nearThresholdScale`: as `--dedup` / `--near-threshold`;
+  `nearThresholdScale` outside 0–1, or combined with `dedup` other than
+  `"near"`, is a configuration error.
+- There are no config fields for workers, time limit, profile, count, or
+  existing-bank paths; those are CLI flags only.
 
-Implement:
+Precedence: command-line flags override config values (`--seed`,
+`--output`, `--difficulty`, `--formats`, `--solutions`, `--dedup`,
+`--near-threshold`). Boolean switches combine by OR (`--offline`,
+`--include-explanations`, `--include-meshes` with their config fields).
+
+## 29A.9 Additional commands
 
 ```bash
-dat-pat list categories
-dat-pat list difficulties
-dat-pat list profiles
-dat-pat inspect <question-id-or-file>
 dat-pat validate <path>
-dat-pat regenerate --seed <seed> --type <category> --template <id>
+dat-pat inspect <path|question-id> [--input <path>] [--output <file.html>]
+dat-pat regenerate --seed <seed> --type <category> [--difficulty <band>]
+                   [--question-id <id>] [--template <id>] [--output <file>]
 dat-pat benchmark
 dat-pat doctor
+dat-pat list categories|difficulties|profiles
+dat-pat --help
 ```
 
-`doctor` verifies:
+- `validate <path>`: full validation of a canonical exam HTML / JSONL /
+  batch directory (Aperture via `validateAsync`, so zero-solution items
+  are caught). Prints canonical JSON `{passed, questionCount, results}`;
+  questions from an older engine/schema are counted, noted, and fail
+  validation (§23.3 legacy rule) — regenerate them. A stripped
+  (`--solutions none`) exam gets only a structural check, is reported
+  `passed: false` with `mode: "stripped"`, and exits with the validation
+  error code (5); validate the `--solutions key|full` export instead.
+- `inspect`: diagnostic HTML page for one canonical question (assets,
+  answer, validation, recipe/metadata/fingerprints/difficulty/
+  explanation JSON). Target is a file/directory path, or a question id
+  with `--input <directory-or-file>`; a bare id without `--input` is an
+  argument error. `--output` defaults to `<question-id>.html` in the
+  working directory. Stripped exams are rejected.
+- `regenerate`: requires `--seed` and `--type`; `--difficulty` is a
+  single band (numeric or named, default 3 — ranges are not accepted
+  here). `--question-id` / `--template` select among the candidates the
+  seed produces; no match is a configuration error. Prints the
+  serialized question JSON to stdout, or writes it to `--output`.
+- `benchmark`: no options. Mean generation milliseconds per category at
+  difficulty 3 (100 questions each, 10 for view-recognition), as JSON.
+- `doctor`: verifies Node ≥ 22, Manifold WASM initialization, Three.js
+  voxel rendering, local write permissions, deterministic PRNG, SVG
+  generation, and offline fetch blocking; prints `{checks, passed}`.
+- `list`: `categories` (the six identifiers), `difficulties`
+  (1 beginner … 5 expert), or `profiles` (`default-full-set`).
 
-- Node version;
-- Manifold WASM initialization;
-- Three.js availability;
-- local write permissions;
-- deterministic PRNG test vector;
-- SVG generation;
-- offline operation.
+Viewer bins (canonical input only — a stripped `--solutions none` file
+is rejected):
 
-## 29A.11 Progress output
+```bash
+dat-pat-viewer <generated-question-file> \
+  [--category <3d-category>] [--question-id <id>] \
+  [--host 127.0.0.1] [--port 4173] [--dry-run]
 
-Interactive terminal example:
+dat-pat-portable-viewer <generated-question-file> \
+  [--output <interactive.html>] [--category <interactive-category>] \
+  [--question-id <id>]
+```
+
+- `dat-pat-viewer` serves the interactive viewer locally
+  (`--host` default `127.0.0.1`, `--port` default 4173, valid 1–65535;
+  `--dry-run` builds the payload and prints a summary without serving).
+  `--category` / `--question-id` select which question(s) to show.
+- `dat-pat-portable-viewer` writes one self-contained interactive HTML
+  (runtime embedded, no server needed). `--output` defaults to
+  `<input-basename>.interactive.html` beside the input file.
+- Unknown options to either viewer bin are an error (exit 1).
+
+## 29A.10 Progress output
+
+Human progress report, as printed by the code (category lines only for
+requested categories; answer-letter distribution, difficulty-fallback
+and Aperture similarity-band-fallback lines appear only when non-zero;
+the dedup line only when rejection was relaxed). Illustrative values:
 
 ```text
 DAT PAT Generator
-Profile: default-full-set
-Seed: exam-001
-Difficulty: Medium (3)
 
-Aperture          15/15 accepted   21 rejected
-View Recognition  15/15 accepted   48 rejected
-Angle             15/15 accepted    3 rejected
-Paper Folding     15/15 accepted   17 rejected
-Cube Counting     15/15 accepted    9 rejected
-Form Development  15/15 accepted   26 rejected
+aperture           15 accepted; answers A:3 B:3 C:3 D:3 E:3
+view-recognition   15 accepted; answers A:4 B:4 C:4 D:3
+angle              15 accepted; answers A:4 B:4 C:4 D:3
+paper-folding      15 accepted; answers A:3 B:3 C:3 D:3 E:3
+cube-counting      15 accepted; answers A:3 B:3 C:3 D:3 E:3
+form-development   15 accepted; answers A:4 B:4 C:4 D:3
 
-90 questions generated
-Validation: PASS
-Output: ./output/exam-001
+90 questions accepted of 124 generated candidates; 34 rejected (2 exact duplicates, 5 near duplicates, 20 validation, 7 group rollback); 3/97 attempts failed
+Output: /path/to/output/exam.html
+Solutions: none (answers stripped from the file; not validatable — use --solutions key|full for a canonical copy)
 ```
+
+With `--solutions key|full` the last line reads
+`Solutions: key (canonical questions embedded; file can be validated)`.
+There is no profile/seed/difficulty header and no per-category rejected
+count in the report; do not add them back without changing the code.
 
 Also provide:
 
 ```bash
---quiet
---json-progress
+--quiet          suppress the progress report and Output/Solutions lines
+--json-progress  print the batch stats object as one canonical-JSON line
+                 (the Output/Solutions lines still follow, unless --quiet)
 ```
 
 for scripts/agents.
 
-## 29A.12 Exit codes
-
-Use documented exit codes:
+## 29A.11 Exit codes
 
 ```text
-0 success
+0 success (including --help)
 1 invalid CLI arguments
 2 configuration error
 3 initialization/runtime dependency failure
@@ -2474,20 +2625,27 @@ Use documented exit codes:
 7 determinism check failure
 ```
 
-## 29A.13 Acceptance criteria
+## 29A.12 Acceptance criteria
 
-The offline CLI is complete when all of the following work:
+The offline CLI is complete when all of the following work (note
+`--solutions key` wherever the result must be validated — the default
+`none` file is stripped and only structurally checkable):
 
 ```bash
-dat-pat generate set --seed demo --difficulty 3 --offline
-
-dat-pat generate category aperture --count 100 --difficulty 1
-
-dat-pat generate category tfe --count 100 --difficulty 5
-
-dat-pat generate categories --categories aperture,angle,cubes --count 20 --difficulty 2-4
-
+dat-pat generate set --seed demo --difficulty 3 --offline --solutions key --output ./output/demo.html
 dat-pat validate ./output/demo.html
+
+dat-pat generate category aperture --count 100 --difficulty 1 --solutions key
+dat-pat generate category tfe --count 100 --difficulty 5 --solutions key
+dat-pat generate categories --categories aperture,angle,cubes --count 20 --difficulty 2-4 --solutions key
+dat-pat generate --type angle --count 15 --difficulty 3
+dat-pat generate --config ./dat-pat.config.json
+dat-pat inspect ./output/demo.html --output ./output/inspect.html
+dat-pat regenerate --seed demo --type angle --difficulty 3
+dat-pat benchmark
+dat-pat doctor
+dat-pat list categories
+dat-pat --help
 ```
 
 Additional requirements:
@@ -3005,7 +3163,7 @@ see §20.3) and
 single-cube picture-signature ablation; Aperture base+1-3-feature keyhole
 vocabulary, semantic near-miss distractors proven non-equivalent and
 non-containing, 6-direction entry including inversion, distractor quality
-floors. Difficulty-system rebuild remains batch 5.
+floors. The difficulty-system rebuild followed in batch 5 (implemented 2026-12-30; see §24).
 
 ## 36.3 No pixel-based correctness
 
@@ -3106,7 +3264,8 @@ I10. duplicate/equivalent choices are rejected
 
 # 39. Initial API Targets
 
-Example high-level API:
+Example high-level API (signatures as implemented in
+`packages/question-bank/src/engine.ts`):
 
 ```ts
 const engine = await createPatEngine(); // defaults to ENGINE_VERSION (0.2.0)
@@ -3117,21 +3276,29 @@ const question = await engine.generate({
   difficulty: 3,
 });
 
-const result = engine.validate(question);
+// Synchronous validation. For Aperture this cannot run the independent
+// solver, so a structurally-passing Aperture question returns
+// status: "incomplete" / passed: false — never a silent pass.
+const syncResult = engine.validate(question);
 
-const assets = await engine.render(question, {
-  format: "svg",
-});
+// Complete verdict, including the Aperture solver (CLI validate and
+// batch generation use this path).
+const result = await engine.validateAsync(question);
+
+// render takes no options argument; it returns the question's assets.
+const assets = engine.render(question); // readonly QuestionAsset[]
 ```
 
-Batch:
+Batch (one category, one difficulty band — there is no
+`difficultyRange` option; ranges/mixes are a `generateBatch`/
+`BatchConfig` concern, §29):
 
 ```ts
 for await (const question of engine.generateBatch({
   type: "view-recognition",
   count: 1000,
   seed: "batch-2026-01",
-  difficultyRange: [2, 4],
+  difficulty: 3, // optional single band 1-5; seeds are `${seed}:${index}`
 })) {
   // persist
 }

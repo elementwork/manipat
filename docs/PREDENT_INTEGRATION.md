@@ -40,11 +40,15 @@ Recommended upgrade sequence:
 const runtime = await createPatRuntime();
 
 const generated = await runtime.generateQuestion({
-  type: "aperture",
+  type: "angle",
   seed: "server-owned-seed",
   difficulty: 4,
 });
 ```
+
+> **Known limitation (code, not docs — annotated, not fixed here):** `PatRuntime` currently validates each generated question with the synchronous `PatEngine.validate()`. For Aperture that validation is solver-incomplete and returns `status: "incomplete"` with `passed: false` for an otherwise-passing question (it cannot detect a zero-solution Aperture question; `validateAsync()` is the complete verdict). Because the runtime treats `passed: false` as rejection, `generateQuestion` / `generateCandidateGroup` / `generateBatch` / `regenerate` currently **throw for Aperture** instead of returning a question. Do not rely on runtime Aperture generation until the runtime switches to `validateAsync()`; the other five categories are unaffected. (This is also why the example above uses `angle`, not `aperture`.)
+
+Synchronous-validation contract for direct engine users: `validate()` returns `status: "incomplete"` + `passed: false` for solver-incomplete Aperture results — never a silent pass. Treat `incomplete` as not-validated and use `validateAsync()` (CLI `validate` and batch generation already do).
 
 The important split is:
 
@@ -69,12 +73,19 @@ Predent should assign its own opaque `instanceId` and persist the private record
 
 ## Versioning
 
-Two versions are independently recorded:
+Current actual values:
 
-- `MANIPAT_RUNTIME_VERSION` — API/runtime package version.
-- `MANIPAT_QUESTION_SCHEMA_VERSION` — persisted public/private question record schema.
+- `MANIPAT_RUNTIME_VERSION = "0.2.0"` — API/runtime version.
+- `MANIPAT_QUESTION_SCHEMA_VERSION = 2` — persisted public/private question record schema.
+- Canonical `engineVersion = "0.2.0"` and `schemaVersion = 2` on every question.
 
-Canonical questions also carry their `engineVersion`. Predent should persist all three relevant values with immutable question instances so historical attempts remain attributable after future upgrades.
+> **Known inconsistency:** `runtime/package.json` still declares `"version": "0.1.0"`, while `MANIPAT_RUNTIME_VERSION` and every `packages/*/package.json` are `0.2.0`. Trust the exported constants / `getEngineInfo()`, not the runtime package.json version, until that file is bumped.
+
+Predent should persist all three relevant values with immutable question instances so historical attempts remain attributable after future upgrades.
+
+**Legacy questions are rejected, not migrated:** questions stamped with any other engine/schema version (e.g. engine `0.1.0` / schema 1, or missing `metadata.difficultyComponents`) fail validation in all six categories with a readable "regenerate with the current engine" reason. Stored banks from older engines must be regenerated; do not serve or re-validate them as current.
+
+Note on exam files (if Predent ever exchanges them): `--solutions none` files are stripped student artifacts (only `{ id, type, choiceCount }` embedded, seed withheld) and cannot be validated, inspected, or opened in the viewers; only `--solutions key|full` files embed canonical questions. The runtime API above does not depend on exam files.
 
 ## Security invariant
 

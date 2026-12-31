@@ -51,8 +51,8 @@ Each subtype gets 15 questions, delivered as a fixed, uninterrupted block (Apert
   4. Hidden portions of the object have no surprise irregularities; symmetric indentations are mirrored on the unseen side.
   5. Exactly one correct aperture per item.
 - **Practical rule of thumb (from every prep source):** the correct answer is almost always one of the object's 3 primary orthogonal projections (top-down, front, side) — occasionally its mirror/inverse.
-- **Distractor patterns:** wrong proportions in one dimension, an extra or missing protrusion, correct silhouette but rotated incorrectly.
-- **Project decision (2026-12-30, resolves the §3.1 vs §5.3 tension):** in-plane rotation and mirror/inverse entry count as **equivalent**. The object may be rotated arbitrarily before entering and may enter from either direction, so a correct aperture may be presented rotated, and a rotated or mirrored copy of the correct silhouette is a *correct* opening — it must never be used as a distractor, and equivalence checking (implemented in batch 2, 2026-12-30) treats rotation/mirror variants of the correct silhouette as matches. This overrides the §5.3 "mirror-image opening" distractor pattern and the "rotated incorrectly" pattern above wherever they conflict.
+- **Distractor patterns:** wrong proportions in one dimension, an extra or missing protrusion.
+- **Project decision (2026-12-30, resolves the §3.1 vs §5.3 tension):** in-plane rotation and mirror/inverse entry count as **equivalent**. The object may be rotated arbitrarily before entering and may enter from either direction, so a correct aperture may be presented rotated, and a rotated or mirrored copy of the correct silhouette is a *correct* opening — it must never be used as a distractor, and equivalence checking (implemented in batch 2, 2026-12-30) treats rotation/mirror variants of the correct silhouette as matches. This overrides the §5.3 "mirror-image opening" distractor pattern wherever it conflicts.
 
 ### 3.2 View Recognition ("Top-Front-End" / "TFE" / Orthographic Projections)
 **Answer choices: 4** (confirmed in official instructions)
@@ -78,17 +78,17 @@ Each subtype gets 15 questions, delivered as a fixed, uninterrupted block (Apert
 
 - A flat square starts unfolded; **dashed lines = original/reference position, solid lines = current folded position**. The paper folds (never rotates/twists) some number of times — officially described as "**one to three folds**" in ADA's own published sample materials, though some current prep generators extend to 3–4. After the last fold, one or more holes are punched; you determine the unfolded pattern.
 - Answer grid is always a **4×4 grid = 16 fixed possible hole positions** (filled circle = hole, open circle = none). No "half-holes" or off-grid positions ever appear **in the final unfolded pattern**.
-- **Project decision (2026-12-30, half-hole semantics):** a punch may sit exactly on a fold line / folded edge, so while folded only a half-circle is punched; unfolding mirror-completes it into a **complete round hole**. The final answer pattern therefore contains complete holes only, never half-holes. Implemented in batch 4 (2026-12-30): punches may sit on fold lines/edges with this completion rule; completed holes may fall between grid centers and are always complete round holes. This is consistent with the §8 edge/half-punch case below and does not contradict the 4×4 final-pattern rule above.
+- **Project decision (2026-12-30, half-hole semantics):** a punch may sit exactly on a fold line / folded edge, so while folded only a half-circle is punched; unfolding mirror-completes it into a **complete round hole**. The final answer pattern therefore contains complete holes only, never half-holes. Implemented in batch 4 (2026-12-30): punches may sit on fold lines/edges with this completion rule; completed holes may fall between grid centers and are always complete round holes. This is consistent with the §8.3 edge/half-punch case below and does not contradict the 4×4 final-pattern rule above.
 - **Governing principle:** holes reflect across each fold's line of symmetry as the paper is virtually unfolded; a punch through multiple layers produces multiple holes, and mirrors compound across each successive fold that's undone.
 - Diagonal folds are always at exactly 45°, evenly bisecting grid squares — no other diagonal angle is used.
 
 ### 3.5 Cube Counting
 **Answer choices: 5** · **⚠️ Structurally different from the other 5 subtypes**
 
-- A structure of cemented, identical cubes is shown, imagined painted on every exposed face **except the bottom** (resting surface). Adjacent/stacked touching faces are not "exposed" and are not painted.
+- A structure of cemented, identical cubes is shown, imagined painted on every exposed face **except the ground-resting bottom** (the bottom of the structure resting on the ground; a floating cube's exposed underside is painted — §9.3). Adjacent/stacked touching faces are not "exposed" and are not painted.
 - The only permitted hidden cubes are ones structurally necessary to support a visible cube above/beside them (never gratuitous).
 - Questions ask "how many cubes have exactly *N* sides painted" for N = 1–5. **Officially, 0 is never the correct answer to a question**, even though the underlying geometry could theoretically produce a fully-enclosed 0-painted cube.
-- **Key structural nuance for a generator:** unlike the other five subtypes (one figure = one question), Cube Counting uses **one shared figure per ~3 questions** — so the 15 questions are drawn from roughly 5 distinct cube structures, not 15 independent ones. Your data model needs a one-to-many figure→questions relationship here specifically.
+- **Key structural nuance for a generator:** unlike the other five subtypes (one figure = one question), Cube Counting uses **one shared figure for up to 4 questions** — so the 15 questions are drawn from roughly 4–7 distinct cube structures (recommended grouping 4+4+4+3), not 15 independent ones. Your data model needs a one-to-many figure→questions relationship here specifically.
 - Standard human solving strategy is a tally table (counts for 1–5 sides, cross-checked against total cube count) — useful as a template for auto-generating explanations.
 
 ### 3.6 Spatial Relations ("Pattern Folding" / "3D Form Development")
@@ -220,7 +220,7 @@ Community reporting (SDN) is fairly consistent: real-test gaps between adjacent-
 
 This subtype deserves the extra depth because it's arguably the most *cleanly* algorithmic of all six — folding is just a sequence of geometric reflections, with no rendering ambiguity or visibility computation involved.
 
-### 5.1 The exact panel sequence
+### 8.1 The exact panel sequence
 
 Cross-referencing ADA's own worked example against multiple prep breakdowns, the question is built as a strip of labeled panels, **one panel per fold plus a starting panel and a punch panel**:
 
@@ -230,7 +230,7 @@ Cross-referencing ADA's own worked example against multiple prep breakdowns, the
 - **Final panel:** identical shape to the last fold panel, with the hole punch location marked (typically as a small circle/dot) — ADA's own example treats this as its own distinct panel rather than merging it into the last fold panel, so a 1-fold item shows **3 panels total** (original, fold-1, fold-1-with-punch); a 2-fold item would show 4; a 3-fold item, 5.
 - **The answer choices are separate from all of this** — they show the fully unfolded square as a 4×4 grid of dots, filled where a hole ends up.
 
-### 5.2 The complete, closed set of valid fold types
+### 8.2 The complete, closed set of valid fold types
 
 This is fully enumerable — sources are consistent that these are the *only* folds that appear, which is exactly the kind of closed rule set you want for a generator:
 
@@ -240,7 +240,7 @@ This is fully enumerable — sources are consistent that these are the *only* fo
 
 **Explicitly excluded**, per direct comparison examples in the source material: any fold whose resulting edge would extend beyond the original square's boundary, and any diagonal that doesn't cleanly bisect a grid square. Both are described as impossible/won't-appear cases specifically so solvers don't waste time considering them — worth encoding as hard constraints in a generator rather than just a soft preference, so you never accidentally produce an invalid item.
 
-### 5.4 A refinement worth making here: folds aren't always whole-stack
+### 8.3 A refinement worth making here: folds aren't always whole-stack
 
 Direct inspection of worked examples surfaces a real complication for the model above: a fold isn't always "reflect the entire current shape." Two distinct behaviors appear — **(a) a normal fold**, where the entire current paper (all accumulated layers in that region) folds over as one unit, and **(b) a "fold back on itself,"** where only the topmost layer (or a subset of the stack) refolds while the layers underneath stay put. A pure "compose N reflections on a flat preimage set" model — which is the right *starting* mental model and still correct for simple sequences — under-counts or mis-locates holes once a sequence includes a self-fold. **A robust implementation needs a genuine per-cell layer stack** (not just a flat original→final position map): track, for each grid cell, the ordered stack of original-paper layers currently sitting there, and apply each fold as an operation that reflects only the specific layers it actually moves, leaving the rest of that cell's stack untouched. The "number of holes = number of layers at the punch position" principle still holds — it just needs the real stack, not an assumed uniform one.
 
@@ -248,7 +248,7 @@ Direct inspection of worked examples surfaces a real complication for the model 
 - **Circle fill convention:** the punch mark in the *question's* final folded-state panel is drawn as a **white/open circle**; the resulting holes in the *answer choices'* unfolded grid are drawn as **black/filled circles**. Don't use the same fill style for both — it's a deliberate visual distinction in every real example inspected.
 - **Edge/half-punch case:** a punch centered exactly *on* a fold line / folded edge renders as a **half-circle** in the folded diagram (since half the circle falls outside the current paper boundary and simply isn't there yet). Unfolding mirror-completes it to **exactly one complete round hole** in the final pattern — never a half-hole in the answer choices, and not a mirrored pair of holes. **Project decision (2026-12-30):** this case is supported; implemented in batch 4 (see §3.4) as an explicit special case in punch placement, not as a generic interior point.
 
-### 5.5 The unfolding algorithm
+### 8.4 The unfolding algorithm
 
 The clean way to think about this generatively (not as code, just the model): a fold is a **reflection** of part of the grid across a line (the grid-line, half-fold, or diagonal line described above). Folding the paper N times is a composition of N reflections, which — read in reverse, from the final punched position back to the original square — tells you exactly which original grid cells map onto the punched location.
 
@@ -395,11 +395,11 @@ This section translates the research above into concrete generation targets. (Se
 
 | Subtype | What to compute | Natural difficulty knob(s) |
 |---|---|---|
-| Apertures | Procedurally build a 3D solid (extrusions/CSG); compute its true top/front/side silhouettes; correct answer = one true silhouette; distractors = perturbed scale/proportion, added/removed protrusion, wrong rotation | Solid complexity (# of faces/protrusions), silhouette similarity between distractors and answer |
+| Apertures | Procedurally build a 3D solid (extrusions/CSG); compute its true top/front/side silhouettes; correct answer = one true silhouette; distractors = perturbed scale/proportion, added/removed protrusion, wrong projection (rotation/mirror variants of the correct silhouette are equivalent, never distractors — §3.1 decision) | Solid complexity (# of faces/protrusions), silhouette similarity between distractors and answer |
 | View Recognition | Build a 3D solid; compute all 3 orthographic projections with a hidden-line-removal (visibility) pass to correctly place solid vs. dashed edges | Number of features/holes, how visually similar the 4 options are, subtlety of the solid/dashed swap in distractors |
 | Angle Discrimination | Pick 4 target angles with a controlled minimum pairwise gap; randomize ray length and screen rotation independently of true angle | Minimum degree-gap between adjacent angles (the entire industry already tunes exactly this variable) |
 | Paper Folding | Model as fold operations on an N×N grid tracking the layer-stack per cell; simulate a punch; algorithmically compute the mirrored unfold positions | Number of folds (1–4), whether folds are axis-aligned only or include diagonals, number of simultaneous punches |
-| Cube Counting | Generate a gravity-valid voxel structure (every cube resting on ground or supported); compute exposed-face count per cube (6 minus occupied neighbours minus 1 if grounded, §9.3) | Total cube count, structure irregularity, number of "necessary hidden" support cubes |
+| Cube Counting | Generate a face-connected voxel structure (edge/corner-only contact illegal; floating cubes attached by one side face are allowed, §9.2–9.3 — the older "gravity-valid / every cube supported" reading is superseded); compute painted-face count per cube (6 minus occupied neighbours minus 1 only for the ground-resting bottom, z = 0; a floating underside is painted, §9.3) | Total cube count, structure irregularity, number of "necessary hidden" support cubes |
 | Spatial Relations | Start from a 3D solid + face-shading; algorithmically unfold it into a 2D net; distractors = correct net folded with shading misassigned, a subtly wrong solid, or a mirrored (chirality-flipped) fold | Solid complexity (face count/shape variety), whether distractors use shading-swap vs. shape-swap vs. mirror-flip |
 
 **A useful synergy:** for four of the six subtypes (Angle Discrimination, Paper Folding, Cube Counting, Apertures-via-silhouette, and View Recognition-via-visibility-pass), correctness is **exactly computable from the same geometry your generator already builds** — meaning the identical computation that derives the right answer can drive both automated answer-validation (no manual QA bottleneck) and the auto-generated step-by-step explanation text, since the explanation is just a narration of the computation. Spatial Relations is the one subtype where net-folding/chirality logic is meaningfully harder to get fully algorithmic — likely the highest-effort subtype in the whole set.

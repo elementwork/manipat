@@ -72,10 +72,10 @@ pnpm dat generate set \
   --output ./output/exam-001.html
 ```
 
-Open it directly:
+Open it directly (`open` is macOS; on Linux use `xdg-open`):
 
 ```bash
-open ./output/exam-001.html
+open ./output/exam-001.html        # macOS; Linux: xdg-open ./output/exam-001.html
 ```
 
 Validate every embedded question independently:
@@ -111,21 +111,37 @@ The portable file contains the **original exam**, not just the interactive runti
 
 The canonical HTML remains the authoritative scored/print artifact.
 
-## 4.1 Correct answers are hidden by default
+## 4.1 Student exam: answers stripped by default (`none`)
 
-Normal generation behaves like an exam:
+Normal generation behaves like an exam, and `none` is the default, so
+`--solutions none` may be omitted:
 
 ```bash
 pnpm dat generate set \
   --seed exam-001 \
   --solutions none \
   --offline \
-  --output ./output/exam-001.html
+  --output ./output/student.html
 ```
 
-`none` is the default, so `--solutions none` may be omitted.
+This is the student-facing file. The last exam page is a **blank
+Answer Sheet**, not an answer key — and the stripping goes deeper than
+printing: the embedded data holds only `{id, type, choiceCount}` per
+question, the seed is withheld from the manifest/cover, and
+answer-bearing SVG `data-*` attributes are removed. A `none` file
+therefore cannot be fully validated, inspected, opened in the viewer,
+or turned into a portable study exam; keep a `--solutions key|full`
+export of the same seed/configuration for those workflows (see
+[`SOLUTIONS.md`](SOLUTIONS.md)).
 
-The last exam page is a **blank Answer Sheet**, not an answer key.
+> **Warning: never name a `none` file after its seed** — seed +
+> difficulty regenerates the whole answer key, so a seed in the
+> filename defeats the stripping. Use a seed-free name such as
+> `student.html` or `exam.html`. Without `--output`, generation writes
+> `./output/exam.html` (then `exam-2.html`, …; existing files are
+> never overwritten), never named after the seed. `key`/`full` files
+> may keep the seed in their names: they already embed the seed and
+> the answers, and must not be handed to students.
 
 ## 4.2 Printable Answer Key
 
@@ -175,9 +191,30 @@ Recommended print settings:
 4. Use zero/none browser-added margins if the browser offers that choice; the document defines its own page geometry.
 5. Check Print Preview before Save as PDF / physical printing.
 
+## 4.5 Cover-page time limit (`--time-limit-minutes`)
+
+By default the cover-page time limit is derived from the question
+count at the DAT PAT pace — 90 questions / 60 minutes, i.e. 40 seconds
+per question, rounded up (a 15-question section set reads 10 minutes).
+Override it with a positive integer number of minutes:
+
+```bash
+pnpm dat generate set --seed exam-001 --offline --solutions key \
+  --time-limit-minutes 75 --output ./output/exam-001-key.html
+```
+
+`--time-limit-minutes` only changes the printed cover-page limit; it
+does not affect generation. There is no config-file field for it.
+
 ---
 
 # 5. Generating Sets and Categories
+
+The examples in this section (and §6/§16) omit `--solutions`, so they
+produce stripped student files; their output names are therefore
+deliberately **not** derived from the seed (see the warning in §4.1).
+Add `--solutions key` when you need a validatable/viewable teacher
+copy.
 
 ## 5.1 Default 90-question set
 
@@ -187,7 +224,7 @@ pnpm dat generate set \
   --seed practice-001 \
   --difficulty 3 \
   --offline \
-  --output ./output/practice-001.html
+  --output ./output/student.html
 ```
 
 ## 5.2 One category
@@ -198,7 +235,7 @@ pnpm dat generate category aperture \
   --difficulty 4 \
   --seed aperture-001 \
   --offline \
-  --output ./output/aperture-001.html
+  --output ./output/exam.html
 ```
 
 ## 5.3 Several categories
@@ -210,7 +247,7 @@ pnpm dat generate categories \
   --difficulty 3 \
   --seed mixed-001 \
   --offline \
-  --output ./output/mixed-001.html
+  --output ./output/exam.html
 ```
 
 ## 5.4 Category aliases
@@ -239,7 +276,7 @@ pnpm dat generate categories \
   --category-count form-development=4 \
   --seed custom-counts \
   --offline \
-  --output ./output/custom-counts.html
+  --output ./output/exam.html
 ```
 
 Counts must be positive integers.
@@ -292,7 +329,7 @@ pnpm dat generate set \
   --category-difficulty paper-folding=2-4 \
   --seed category-difficulty-001 \
   --offline \
-  --output ./output/category-difficulty-001.html
+  --output ./output/exam.html
 ```
 
 Difficulty changes actual source/problem parameters (model complexity, projection information, angle spacing, fold count, voxel structure, net complexity, distractor closeness). It is not merely a label.
@@ -322,7 +359,7 @@ pnpm dat generate category paper \
   --difficulty-mix 1:1,2:1 \
   --seed paper-easy-300 \
   --offline \
-  --output ./output/paper-easy-300.html
+  --output ./output/paper.html
 
 # or a near-uniform range
 pnpm dat generate category cubes \
@@ -330,7 +367,7 @@ pnpm dat generate category cubes \
   --difficulty 1-2 \
   --seed cubes-easy-200 \
   --offline \
-  --output ./output/cubes-easy-200.html
+  --output ./output/cubes.html
 ```
 
 As a rule of thumb, keep a single-band difficulty-1 Paper batch at or below
@@ -355,6 +392,26 @@ relaxing near detection does not create new distinct questions: 300 Paper
 difficulty-1 questions still fail under `--dedup exact` (249 delivered)
 because the exact space itself is smaller than 300 — only `--dedup off`
 (admitting repeats) or mixing bands reaches 300.
+
+## 6.2 Avoiding repeats across batches (`--existing`)
+
+To grow a question bank without repeating earlier batches, pass each
+earlier batch with `--existing <path>` (repeatable). A path may be a
+persisted batch directory (its `questions.jsonl` is read), a
+`questions.jsonl` file, or a canonical exam HTML file — i.e. generated
+with `--solutions key|full`; a stripped `--solutions none` student
+file is rejected because its answers were withheld. The loaded
+questions seed the duplicate detector (and the committed-id set), so
+the new batch neither repeats nor near-repeats them, subject to the
+`--dedup` mode above (`exact` admits near-repeats of bank questions,
+`off` admits repeats, but duplicate ids are always rejected):
+
+```bash
+pnpm dat generate set --seed week04 --offline \
+  --existing ./output/exam-001-key.html \
+  --existing ./output/week03-key.html \
+  --output ./output/student.html
+```
 
 ---
 
@@ -414,6 +471,10 @@ Each worker has its own engine/Manifold context. Result ordering remains determi
 
 # 10. Development / Debug Viewer
 
+The viewer needs canonical question data, so its source exam must
+have been generated with `--solutions key` or `--solutions full`; a
+stripped `--solutions none` student file is rejected.
+
 Use the localhost viewer while working on runtime rendering:
 
 ```bash
@@ -454,6 +515,14 @@ pnpm dat:view ./output/exam-001.html --category aperture --dry-run
 
 # 11. Portable Study Exam
 
+The portable source exam **must be canonical — generated with
+`--solutions key` or `--solutions full`**. A stripped
+`--solutions none` student file is rejected (`StrippedExamDataError`)
+because Study Tools needs the withheld answers; regenerate the same
+seed/configuration with `--solutions key` first. The portable file
+itself contains answers/explanations, so it is a study/teacher
+artifact, not a student exam.
+
 Create a standalone study companion from the canonical exam:
 
 ```bash
@@ -473,10 +542,11 @@ pnpm dat:view:portable ./output/exam-001.html \
   --output ./output/exam-001-study.html
 ```
 
-Open it directly; no localhost server is required:
+Open it directly; no localhost server is required (`open` is macOS;
+on Linux use `xdg-open`):
 
 ```bash
-open ./output/exam-001.interactive.html
+open ./output/exam-001.interactive.html        # macOS; Linux: xdg-open ./output/exam-001.interactive.html
 ```
 
 ## 11.1 What is preserved
@@ -574,6 +644,8 @@ pnpm dat validate ./output/exam-001.html
 
 The command reconstructs the unified engine and reruns category validators. Validation is mathematical/semantic rather than image-recognition based.
 
+Full validation needs canonical data, so validate a `--solutions key|full` file. A stripped `--solutions none` student file gets only a structural check of its embedded `{id, type, choiceCount}` records, is reported as `passed: false`, and exits with the validation error code.
+
 Typical checks include uniqueness, topology, solver consistency, fold validity, support/connectivity, non-overlapping nets, line/fingerprint validity, and correct answer index consistency.
 
 ---
@@ -587,7 +659,7 @@ pnpm dat inspect ./output/exam-001.html \
   --output ./output/exam-001-inspect.html
 ```
 
-The inspector exposes visual assets plus structured data such as seed, template, fingerprints, validation, difficulty and explanation metadata.
+The inspector exposes visual assets plus structured data such as seed, template, fingerprints, validation, difficulty and explanation metadata. It likewise requires a canonical (`--solutions key|full`) source; a stripped `--solutions none` file is rejected.
 
 Regenerate a candidate from seed/type:
 
@@ -645,9 +717,14 @@ Recognized config fields include:
 - per-category `count` / `difficulty`
 - `formats`
 - `offline`
-- `solutions`: `none | key | full`
+- `solutions`: `none | key | full` (default `none`, the stripped student file — if the config `output` names the file after the seed, set `solutions` to `key`/`full` or rename the output; see §4.1)
 - legacy `includeExplanations: true` → full solutions
+- `dedup`: `near | exact | off` (default `near`; same semantics as `--dedup`, §6.1)
+- `nearThresholdScale`: number from 0 to 1 (default 1, the calibrated near-duplicate radius; 0 is exact-only; same semantics as `--near-threshold`, and only valid with `dedup: "near"` — combining it with `exact`/`off` is a configuration error)
 - `includeMeshes` (recognized but persisted mesh output is intentionally rejected)
+
+Command-line flags override config values (e.g. `--dedup` /
+`--near-threshold` over `dedup` / `nearThresholdScale`).
 
 Standalone generation currently supports HTML output only.
 
@@ -678,7 +755,7 @@ pnpm dat generate set \
   --profile ./profiles/my-profile.json \
   --seed profile-001 \
   --offline \
-  --output ./output/profile-001.html
+  --output ./output/exam.html
 ```
 
 ---
@@ -865,9 +942,12 @@ pnpm lint
 pnpm test
 pnpm dat doctor
 
-# Full clean exam
+# Full exam, canonical teacher copy (--solutions key) so the viewer,
+# portable, validate and inspect commands below can all run on it.
+# For a student copy omit --solutions and use a seed-free name,
+# e.g. --output ./output/student.html (never name it after the seed).
 pnpm dat generate set --workers 3 --seed exam-001 --offline \
-  --output ./output/exam-001.html
+  --solutions key --output ./output/exam-001.html
 
 # Printable answer key
 pnpm dat generate set --seed exam-001 --offline --solutions key \

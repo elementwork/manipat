@@ -41,7 +41,7 @@ Cube Counting uses the same study controls where they are useful:
 - **Edges** hides or shows the cube-boundary line network;
 - **Ghost / hidden lines** makes cube faces translucent while keeping visible boundaries solid and showing occluded boundaries as dashed lines.
 
-The edge model is constructed from exposed cube-face boundaries rather than from a Boolean-union envelope. This deliberately preserves seams between individual cubes because those seams are part of the Cube Counting visual task.
+The edge model is constructed from exposed cube-face boundaries rather than from a Boolean-union envelope. This deliberately preserves seams between individual cubes because those seams are part of the Cube Counting visual task. Painting semantics shown in study explanations: every exposed face is painted except the ground-resting bottom — a floating (side-supported) cube's exposed underside counts as painted.
 
 ## Paper Punching Guided Unfolding
 
@@ -61,7 +61,7 @@ The right-side timeline uses one ordered set of canonical states:
 3. punched folded stack;
 4. first reverse-unfold step through the fully unfolded solved pattern.
 
-**Previous step** and **Next step** move through those states discretely. **Play** animates from the current position through the remaining forward/reverse sequence and then **rewinds back to the original sheet**. **Pause** freezes the active animation and **Play** resumes it. A speed selector provides `0.5×`, `1×`, `1.5×`, and `2×` playback.
+**Previous step** and **Next step** move through those states discretely. **Play** animates from the current position through the remaining forward/reverse sequence and then **rewinds back to the original sheet**. **Pause** freezes the active animation and **Play** resumes it. A speed selector provides `0.5×`, `1×`, and `2×` playback (`1×` is intentionally slower than the original prototype rate).
 
 The automatic playback sequence is therefore:
 
@@ -81,7 +81,7 @@ At reverse-unfold endpoints:
 - dashed blue line: the exact fold/reflection axis being reversed;
 - text: number of punched layers affected by that reverse fold, visible hole count, and remaining applied folds.
 
-The punch state also reports how many paper layers each punch penetrated.
+The punch state also reports how many paper layers each punch penetrated. Half-hole punches (centered on a fold line / folded edge) punch a half-circle while folded and mirror-complete into one complete round hole on unfolding — the solved pattern never contains half-holes; partial and peel-back folds are part of the same canonical fold program.
 
 ### Fold animation model
 
@@ -98,9 +98,11 @@ Reverse unfolding applies the same animation from `t = 1` back to `t = 0`. Rewin
 Generate and open a complete set:
 
 ```bash
-pnpm dat generate set --seed learning-demo --offline --output ./output/learning-demo.html
+pnpm dat generate set --seed learning-demo --offline --solutions key --output ./output/learning-demo.html
 pnpm dat:view ./output/learning-demo.html
 ```
+
+`--solutions key` (or `full`) is required for viewer workflows. `--solutions none` (the default) is the **stripped student file**: the embedded per-question data is only `{ id, type, choiceCount }`, the seed is withheld (`withheld (solutions=none)` wherever the manifest/cover would show it), and answer-bearing SVG `data-*` attributes are scrubbed from the artwork. A stripped file cannot be fully validated, inspected, or opened in the development viewer or the portable study exam (`validate` runs only a structural check and reports `passed: false`; inspect/view/portable reject it with `StrippedExamDataError`). Only `--solutions key|full` embed the full canonical questions (correct answers, explanations, seeds, fingerprints, recipes) and therefore support validate/inspect/view/portable workflows. Any generate → validate/view/portable chain must generate with `--solutions key` or `--solutions full`.
 
 The browser category selector includes Aperture, TFE, Paper Punching, Cube Counting, and Form Development when present in the input.
 

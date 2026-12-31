@@ -393,7 +393,7 @@ packages/cli                   generation CLI, dev viewer server, portable viewe
 
 ## Quality and verification
 
-The repository uses strict TypeScript, ESLint with zero-warning builds, deterministic fuzz/stress tests, golden fixtures, and a GitHub Actions verification workflow.
+The repository uses strict TypeScript, ESLint with zero-warning builds, deterministic fuzz/stress tests, readable-golden fixtures, and a GitHub Actions verification workflow.
 
 Coverage includes high-volume generation tests for all six PAT categories, geometry/projection regressions, persistence/determinism, full CLI workflows, Three.js runtime behavior, Paper learning views, and portable-module packaging.
 
