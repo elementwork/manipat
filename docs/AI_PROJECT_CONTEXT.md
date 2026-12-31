@@ -1362,7 +1362,7 @@ current code/tests
 → older broad docs/history
 ```
 
-Known-outdated statements found and corrected in the 2026-12-31 doc sweep (do not resurrect them from older copies): `--solutions none` described as merely "no answer appendix" while portable/viewer/validate chains were shown starting from it; Paper playback `1.5×` in INTERACTIVE_LEARNING; Cube "no floating cubes" and Aperture fixed-pictorial descriptions in DESIGN; binary-search visibility refinement described as current; the public API described as future work although `runtime/` already exists. One known inconsistency remains in code, not docs: `runtime/package.json` still says version `0.1.0` while `MANIPAT_RUNTIME_VERSION` and every other package are `0.2.0` (see PREDENT_INTEGRATION.md).
+Known-outdated statements found and corrected in the 2026-12-31 doc sweep (do not resurrect them from older copies): `--solutions none` described as merely "no answer appendix" while portable/viewer/validate chains were shown starting from it; Paper playback `1.5×` in INTERACTIVE_LEARNING; Cube "no floating cubes" and Aperture fixed-pictorial descriptions in DESIGN; binary-search visibility refinement described as current; the public API described as future work although `runtime/` already exists. The three code issues found in that sweep (runtime package.json version, runtime synchronous Aperture validation, CI portable smoke source) were fixed on `fix/runtime-version-validate-ci`.
 
 ---
 
